@@ -1,6 +1,6 @@
 # Tradingwise
 
-A Nifty options trading dashboard built with **Laravel 11**, Blade, Alpine.js, Tailwind CSS and TradingView Lightweight Charts.
+A Nifty options trading dashboard built with **Laravel 13**, Blade, Alpine.js, Tailwind CSS and TradingView Lightweight Charts.
 
 ## What's inside
 
@@ -27,8 +27,19 @@ A Nifty options trading dashboard built with **Laravel 11**, Blade, Alpine.js, T
 - Commentary: view, edit, delete, generate on demand
 - Activity log (logins, failed logins, profile and admin changes)
 
+## Upgrading an existing install from Laravel 11
+Laravel 11 is end-of-life and every 11.x release now has security advisories, so Composer refuses to install it. The project is on Laravel 13:
+```powershell
+Remove-Item composer.lock -ErrorAction SilentlyContinue
+Remove-Item vendor -Recurse -Force -ErrorAction SilentlyContinue
+composer install
+php artisan migrate
+php artisan optimize:clear
+```
+(Linux: `rm -rf composer.lock vendor && composer install && php artisan migrate && php artisan optimize:clear`.) Everyone has to log in again once, because sessions now use JSON serialization.
+
 ## Requirements
-- PHP 8.2+ with extensions: pdo_sqlite (or pdo_mysql), mbstring, openssl, curl, fileinfo, gd, xml, intl
+- PHP 8.3+ (Laravel 13 requirement) with extensions: pdo_sqlite (or pdo_mysql), mbstring, openssl, curl, fileinfo, gd, xml, intl, simplexml
 - Composer 2
 - Node.js is **not** needed — compiled CSS/JS is already in `public/build` (run `npm install && npm run build` only if you change the front-end)
 
@@ -70,11 +81,7 @@ Members get **Trade journal** (`/journal`) and **Performance** (`/journal/report
 - Quick entry: press **N**, type the instrument (e.g. `nifty 24000 ce`), pick it, enter lots/price, **Ctrl+Enter** to save. Open trades can be closed later with one tap.
 - Instrument autocomplete uses Fyers' free public symbol master (not your API quota). Searched instruments are cached in the `instruments` table; expired futures/options are deleted daily at 06:05 IST (`php artisan tradingwise:instruments-prune`, needs the scheduler running).
 - Strategies: admins manage the standard list in **Admin → Content → Journal strategies**; users can add their own from the trade form.
-- Screenshots (up to 4 per trade, paste with Ctrl+V) go to a **private Amazon S3 bucket**:
-  ```powershell
-  composer require league/flysystem-aws-s3-v3 "^3.0" -W
-  ```
-  then set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION` (e.g. ap-south-1), `AWS_BUCKET` and `JOURNAL_DISK=s3` in `.env`. Keep the bucket private (Block Public Access ON); images are shown through 5-minute signed links after an ownership check. Until S3 is configured, screenshots are stored privately in `storage/app/private/journal`.
+- Screenshots (up to 4 per trade, paste with Ctrl+V) go to a **private Amazon S3 bucket** (the S3 adapter is already in composer.json). Set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION` (e.g. ap-south-1), `AWS_BUCKET` and `JOURNAL_DISK=s3` in `.env`. Keep the bucket private (Block Public Access ON); images are shown through 5-minute signed links after an ownership check. Until S3 is configured, screenshots are stored privately in `storage/app/private/journal`.
 - Reports: net P&L, win rate, profit factor, expectancy, drawdown, average R, streaks, equity curve, daily P&L, calendar, and breakdowns by strategy, instrument, hour, weekday, segment, side, emotion, plan discipline and mistakes. CSV export and an AI coach (uses the AI provider from settings).
 
 ## AI assistant
