@@ -1,0 +1,448 @@
+<?php
+
+namespace App\Services\Market;
+
+use App\Models\Heavyweight;
+use App\Services\TwConfig;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Throwable;
+
+/**
+ * Orchestrates every market number shown on the dashboard.
+ * Primary source: Fyers (real-time). Fallbacks: Yahoo Finance (delayed) and NSE website JSON.
+ * All results are cached briefly so many users share one upstream request.
+ */
+class MarketDataService
+{
+    /** Free global symbols (Yahoo) */
+    public const MACRO = [
+        'crude' => ['symbol' => 'CL=F', 'label' => 'Crude Oil (WTI)', 'unit' => '$'],
+        'brent' => ['symbol' => 'BZ=F', 'label' => 'Brent Crude', 'unit' => '$'],
+        'usdinr' => ['symbol' => 'INR=X', 'label' => 'USD / INR', 'unit' => '₹'],
+        'dxy' => ['symbol' => 'DX-Y.NYB', 'label' => 'Dollar Index', 'unit' => ''],
+        'gold' => ['symbol' => 'GC=F', 'label' => 'Gold', 'unit' => '$'],
+        'us10y' => ['symbol' => '^TNX', 'label' => 'US 10Y Yield', 'unit' => '%'],
+    ];
+
+    public const GLOBAL = [
+        'sp500fut' => ['symbol' => 'ES=F', 'label' => 'S&P 500 Fut'],
+        'nasdaqfut' => ['symbol' => 'NQ=F', 'label' => 'Nasdaq Fut'],
+        'dow' => ['symbol' => '^DJI', 'label' => 'Dow Jones'],
+        'nikkei' => ['symbol' => '^N225', 'label' => 'Nikkei 225'],
+        'hangseng' => ['symbol' => '^HSI', 'label' => 'Hang Seng'],
+        'ftse' => ['symbol' => '^FTSE', 'label' => 'FTSE 100'],
+    ];
+
+    private const YAHOO_INDIA = [
+        'nifty' => '^NSEI',
+        'banknifty' => '^NSEBANK',
+        'vix' => '^INDIAVIX',
+    ];
+
+    public function __construct(
+        private FyersClient $fyers,
+        private YahooClient $yahoo,
+        private NseClient $nse,
+    ) {}
+
+    public function usingFyers(): bool
+    {
+        return $this->fyers->isConnected();
+    }
+
+    public static function marketStatus(?Carbon $now = null): array
+    {
+        $now = ($now ?? now('Asia/Kolkata'))->copy()->setTimezone('Asia/Kolkata');
+        $open = $now->copy()->setTime(9, 15);
+        $close = $now->copy()->setTime(15, 30);
+        $weekday = ! $now->isWeekend();
+
+        $state = 'closed';
+        if ($weekday && $now->between($now->copy()->setTime(9, 0), $open, false)) {
+            $state = 'pre-open';
+        } elseif ($weekday && $now->between($open, $close)) {
+            $state = 'open';
+        }
+
+        return [
+            'state' => $state,
+            'label' => ['open' => 'Market Open', 'pre-open' => 'Pre-open', 'closed' => 'Market Closed'][$state],
+            'ist' => $now->format('d M Y, H:i:s'),
+            'note' => 'Exchange holidays are not detected automatically.',
+        ];
+    }
+
+    /** Everything that refreshes every few seconds. */
+    public function snapshot(): array
+    {
+        $ttl = max(3, TwConfig::int('refresh_seconds', 10) - 2);
+
+        return Cache::remember('tw.snapshot', $ttl, fn () => $this->buildSnapshot());
+    }
+
+    private function buildSnapshot(): array
+    {
+        $errors = [];
+        $sym = [
+            'nifty' => TwConfig::get('symbols.nifty'),
+            'banknifty' => TwConfig::get('symbols.banknifty'),
+            'vix' => TwConfig::get('symbols.vix'),
+            'nifty_fut' => FyersClient::currentNiftyFuture(),
+        ];
+        $heavy = Heavyweight::where('is_active', true)->orderBy('sort')->orderByDesc('weight')->limit(10)->get();
+
+        $indices = [];
+        $stocks = [];
+        $source = 'free';
+
+        if ($this->fyers->isConnected()) {
+            try {
+                $stockSyms = $heavy->mapWithKeys(fn ($h) => [$h->symbol => 'NSE:'.$h->symbol.'-EQ'])->all();
+                $q = $this->fyers->quotes(array_merge(array_values($sym), array_values($stockSyms)));
+                foreach ($sym as $k => $s) {
+                    if (isset($q[$s])) {
+                        $indices[$k] = $q[$s];
+                    }
+                }
+                foreach ($stockSyms as $k => $s) {
+                    if (isset($q[$s])) {
+                        $stocks[$k] = $q[$s];
+                    }
+                }
+                $source = 'fyers';
+            } catch (Throwable $e) {
+                $errors[] = $e->getMessage();
+            }
+        }
+
+        // Fallback for anything Fyers did not give us
+        $yahooWanted = [];
+        foreach (self::YAHOO_INDIA as $k => $y) {
+            if (! isset($indices[$k])) {
+                $yahooWanted[$k] = $y;
+            }
+        }
+        foreach ($heavy as $h) {
+            if (! isset($stocks[$h->symbol])) {
+                $yahooWanted['stk:'.$h->symbol] = $h->symbol.'.NS';
+            }
+        }
+        foreach (self::MACRO + self::GLOBAL as $k => $m) {
+            $yahooWanted['g:'.$k] = $m['symbol'];
+        }
+
+        $yq = $this->yahoo->quotes(array_values($yahooWanted));
+        $global = $macro = [];
+        foreach ($yahooWanted as $k => $y) {
+            $quote = $yq[$y] ?? null;
+            if (! $quote) {
+                continue;
+            }
+            if (str_starts_with($k, 'stk:')) {
+                $stocks[substr($k, 4)] = $quote;
+            } elseif (str_starts_with($k, 'g:')) {
+                $key = substr($k, 2);
+                if (isset(self::MACRO[$key])) {
+                    $macro[$key] = $quote + self::MACRO[$key];
+                } else {
+                    $global[$key] = $quote + self::GLOBAL[$key];
+                }
+            } else {
+                $indices[$k] = $quote;
+            }
+        }
+
+        $nifty = $indices['nifty']['lp'] ?? null;
+
+        $heavyweights = $heavy->map(function ($h) use ($stocks, $nifty) {
+            $q = $stocks[$h->symbol] ?? null;
+            $chp = $q['chp'] ?? null;
+
+            return [
+                'symbol' => $h->symbol,
+                'name' => $h->name,
+                'weight' => $h->weight,
+                'lp' => $q['lp'] ?? null,
+                'chp' => $chp,
+                // Approx Nifty points contributed = index level × weight × stock % change
+                'points' => ($nifty && $chp !== null) ? round($nifty * ($h->weight / 100) * ($chp / 100), 1) : null,
+            ];
+        })->values()->all();
+
+        $premium = (isset($indices['nifty_fut'], $indices['nifty']))
+            ? round($indices['nifty_fut']['lp'] - $indices['nifty']['lp'], 2) : null;
+
+        $breadth = collect($heavyweights)->whereNotNull('chp');
+
+        return [
+            'source' => $source,
+            'delayed' => $source !== 'fyers',
+            'updated_at' => now('Asia/Kolkata')->format('H:i:s'),
+            'market' => self::marketStatus(),
+            'symbols' => $sym,
+            'indices' => $indices,
+            'futures_premium' => $premium,
+            'macro' => $macro,
+            'global' => $global,
+            'heavyweights' => $heavyweights,
+            'heavyweight_breadth' => [
+                'advancing' => $breadth->where('chp', '>', 0)->count(),
+                'declining' => $breadth->where('chp', '<', 0)->count(),
+                'points' => round($breadth->sum('points'), 1),
+            ],
+            'orderflow' => $this->orderFlow($sym['nifty_fut'], $indices['nifty_fut'] ?? null, $errors),
+            'errors' => array_values(array_unique($errors)),
+        ];
+    }
+
+    /** Depth-based order flow + big order detection on the Nifty future (Fyers only). */
+    private function orderFlow(string $futSymbol, ?array $futQuote, array &$errors): ?array
+    {
+        if (! $this->fyers->isConnected()) {
+            return null;
+        }
+        try {
+            $d = $this->fyers->depth($futSymbol);
+        } catch (Throwable $e) {
+            $errors[] = $e->getMessage();
+
+            return null;
+        }
+        if (! $d) {
+            return null;
+        }
+
+        $threshold = TwConfig::int('big_order_qty', 15000);
+        $lot = max(1, TwConfig::int('nifty_lot_size', 75));
+        $buy = (float) ($d['totalbuyqty'] ?? 0);
+        $sell = (float) ($d['totalsellqty'] ?? 0);
+        $bids = collect($d['bids'] ?? [])->map(fn ($b) => ['price' => (float) $b['price'], 'qty' => (float) $b['volume'], 'orders' => (int) ($b['ord'] ?? 0)])->all();
+        $asks = collect($d['ask'] ?? $d['asks'] ?? [])->map(fn ($b) => ['price' => (float) $b['price'], 'qty' => (float) $b['volume'], 'orders' => (int) ($b['ord'] ?? 0)])->all();
+
+        // Big resting orders in the visible book
+        $walls = collect($bids)->map(fn ($b) => $b + ['side' => 'bid'])
+            ->merge(collect($asks)->map(fn ($a) => $a + ['side' => 'ask']))
+            ->filter(fn ($l) => $l['qty'] >= $threshold)
+            ->map(fn ($l) => $l + ['lots' => (int) round($l['qty'] / $lot)])
+            ->values()->all();
+
+        // Big trades: traded-volume jumps between two snapshots
+        $vol = (float) ($d['v'] ?? $futQuote['volume'] ?? 0);
+        $ltp = (float) ($d['ltp'] ?? $futQuote['lp'] ?? 0);
+        $prev = Cache::get('tw.fut.prev');
+        $tradesKey = 'tw.bigtrades.'.now('Asia/Kolkata')->format('Ymd');
+        $trades = Cache::get($tradesKey, []);
+        if ($prev && $vol > $prev['vol']) {
+            $delta = $vol - $prev['vol'];
+            if ($delta >= $threshold) {
+                array_unshift($trades, [
+                    'time' => now('Asia/Kolkata')->format('H:i:s'),
+                    'qty' => $delta,
+                    'lots' => (int) round($delta / $lot),
+                    'price' => $ltp,
+                    'side' => $ltp > $prev['ltp'] ? 'buy' : ($ltp < $prev['ltp'] ? 'sell' : 'neutral'),
+                ]);
+                $trades = array_slice($trades, 0, 40);
+                Cache::put($tradesKey, $trades, now()->endOfDay());
+            }
+        }
+        Cache::put('tw.fut.prev', ['vol' => $vol, 'ltp' => $ltp], 600);
+
+        $total = $buy + $sell;
+
+        return [
+            'symbol' => $futSymbol,
+            'total_buy_qty' => $buy,
+            'total_sell_qty' => $sell,
+            'buy_pct' => $total > 0 ? round($buy / $total * 100, 1) : null,
+            'bids' => $bids,
+            'asks' => $asks,
+            'walls' => $walls,
+            'big_trades' => $trades,
+            'threshold' => $threshold,
+        ];
+    }
+
+    /** Option-chain analytics (PCR, max pain, OI levels). Cached 60s. */
+    public function options(): ?array
+    {
+        return Cache::remember('tw.options', 60, function () {
+            $chain = null;
+            if ($this->fyers->isConnected()) {
+                try {
+                    $chain = OptionChainAnalyzer::fromFyers($this->fyers->optionChain(TwConfig::get('symbols.nifty'), 25) ?? []);
+                } catch (Throwable) {
+                    $chain = null;
+                }
+            }
+            $chain ??= $this->nse->niftyOptionChain();
+
+            return $chain && $chain['rows'] ? OptionChainAnalyzer::analyze($chain) : null;
+        });
+    }
+
+    /**
+     * Candles + indicators + auto levels for the chart and technical panel.
+     * $tf in minutes: 1, 3, 5, 15, 60.
+     */
+    public function technicals(int $tf = 5): array
+    {
+        $tf = in_array($tf, [1, 3, 5, 15, 60], true) ? $tf : 5;
+
+        return Cache::remember("tw.tech.$tf", $tf === 1 ? 8 : 15, function () use ($tf) {
+            $candles = [];
+            $futCandles = [];
+            $source = 'free';
+            $days = match ($tf) { 1 => 2, 3 => 4, 5 => 6, 15 => 15, 60 => 45 };
+
+            if ($this->fyers->isConnected()) {
+                try {
+                    $from = now('Asia/Kolkata')->subDays($days);
+                    $candles = $this->fyers->history(TwConfig::get('symbols.nifty'), (string) $tf, $from, now('Asia/Kolkata'));
+                    $futCandles = $this->fyers->history(FyersClient::currentNiftyFuture(), (string) $tf, $from, now('Asia/Kolkata'));
+                    $source = 'fyers';
+                } catch (Throwable) {
+                    $candles = [];
+                }
+            }
+            if (! $candles) {
+                [$range, $interval] = match ($tf) {
+                    1 => ['1d', '1m'], 3 => ['5d', '2m'], 5 => ['5d', '5m'], 15 => ['1mo', '15m'], 60 => ['3mo', '60m'],
+                };
+                $candles = $this->yahoo->candles('^NSEI', $range, $interval);
+            }
+
+            return $this->computeTechnicals($candles, $futCandles, $tf, $source);
+        });
+    }
+
+    public function computeTechnicals(array $candles, array $futCandles, int $tf, string $source): array
+    {
+        if (count($candles) < 2) {
+            return ['tf' => $tf, 'source' => $source, 'candles' => [], 'error' => 'No candle data available right now.'];
+        }
+
+        $closes = array_column($candles, 4);
+        $ema9 = Indicators::ema($closes, 9);
+        $ema20 = Indicators::ema($closes, 20);
+        $ema50 = Indicators::ema($closes, 50);
+        $sma200 = Indicators::sma($closes, 200);
+        $rsi = Indicators::rsi($closes, 14);
+
+        // VWAP needs volume: use futures volume mapped by timestamp when available
+        $volByT = [];
+        foreach ($futCandles as $f) {
+            $volByT[$f[0]] = $f[5];
+        }
+        $withVol = array_map(fn ($c) => [$c[0], $c[1], $c[2], $c[3], $c[4], $volByT[$c[0]] ?? $c[5]], $candles);
+        $vwap = Indicators::vwap($withVol);
+
+        // Previous day H/L/C for pivots
+        $byDay = [];
+        foreach ($candles as $c) {
+            $byDay[gmdate('Y-m-d', $c[0] + 19800)][] = $c;
+        }
+        $days = array_keys($byDay);
+        $pivots = null;
+        $today = end($days);
+        if (count($days) >= 2) {
+            $prevDay = $byDay[$days[count($days) - 2]];
+            $pivots = Indicators::pivots(max(array_column($prevDay, 2)), min(array_column($prevDay, 3)), end($prevDay)[4]);
+        }
+        $todayCandles = $byDay[$today];
+
+        // Order-flow estimate from futures candles: up-candle volume = buying, down-candle = selling
+        $delta = null;
+        $todayFut = array_values(array_filter($futCandles, fn ($f) => gmdate('Y-m-d', $f[0] + 19800) === $today));
+        if ($todayFut) {
+            $buyV = $sellV = 0;
+            foreach ($todayFut as $f) {
+                if ($f[4] >= $f[1]) {
+                    $buyV += $f[5];
+                } else {
+                    $sellV += $f[5];
+                }
+            }
+            $delta = ['buy' => $buyV, 'sell' => $sellV, 'net' => $buyV - $sellV,
+                'series' => array_map(fn ($f) => ['time' => $f[0] + 19800, 'value' => $f[4] >= $f[1] ? $f[5] : -$f[5]], array_slice($todayFut, -40))];
+        }
+
+        // Levels are computed on the most recent ~150 bars so they stay relevant
+        $recent = array_slice($candles, -150);
+        $last = end($candles);
+        $lastRsi = Indicators::lastValue($rsi);
+        $lastVwap = Indicators::lastValue($vwap);
+        $e20 = Indicators::lastValue($ema20);
+        $e50 = Indicators::lastValue($ema50);
+
+        $toSeries = fn (array $vals) => array_values(array_filter(array_map(
+            fn ($c, $v) => $v === null ? null : ['time' => $c[0] + 19800, 'value' => round($v, 2)],
+            $candles, $vals
+        )));
+
+        $trend = 'sideways';
+        if ($e20 && $e50) {
+            if ($last[4] > $e20 && $e20 > $e50) {
+                $trend = 'uptrend';
+            } elseif ($last[4] < $e20 && $e20 < $e50) {
+                $trend = 'downtrend';
+            }
+        }
+
+        return [
+            'tf' => $tf,
+            'source' => $source,
+            // +19800s shifts UTC epochs so the chart's axis shows IST
+            'candles' => array_map(fn ($c) => ['time' => $c[0] + 19800, 'open' => round($c[1], 2), 'high' => round($c[2], 2), 'low' => round($c[3], 2), 'close' => round($c[4], 2)], $candles),
+            'ema9' => $toSeries($ema9),
+            'ema20' => $toSeries($ema20),
+            'ema50' => $toSeries($ema50),
+            'sma200' => $toSeries($sma200),
+            'vwap' => $toSeries($vwap),
+            'rsi_series' => array_slice($toSeries($rsi), -120),
+            'levels' => Indicators::supportResistance($recent),
+            'trendlines' => array_map(function ($l) {
+                $l['from']['time'] += 19800;
+                $l['to']['time'] += 19800;
+
+                return $l;
+            }, Indicators::trendlines($recent)),
+            'pivots' => $pivots,
+            'summary' => [
+                'last' => round($last[4], 2),
+                'rsi' => $lastRsi,
+                'rsi_state' => $lastRsi === null ? null : ($lastRsi >= 70 ? 'Overbought' : ($lastRsi <= 30 ? 'Oversold' : ($lastRsi >= 55 ? 'Bullish' : ($lastRsi <= 45 ? 'Bearish' : 'Neutral')))),
+                'vwap' => $lastVwap,
+                'vwap_basis' => $futCandles ? 'futures volume' : 'equal-weight (no volume)',
+                'above_vwap' => $lastVwap ? $last[4] >= $lastVwap : null,
+                'ema9' => Indicators::lastValue($ema9),
+                'ema20' => $e20,
+                'ema50' => $e50,
+                'sma200' => Indicators::lastValue($sma200),
+                'trend' => $trend,
+                'day_high' => round(max(array_column($todayCandles, 2)), 2),
+                'day_low' => round(min(array_column($todayCandles, 3)), 2),
+                'day_open' => round($todayCandles[0][1], 2),
+            ],
+            'delta' => $delta,
+        ];
+    }
+
+    public function fiiDii(): ?array
+    {
+        $cached = Cache::get('tw.fiidii');
+        if ($cached) {
+            return $cached;
+        }
+        $rows = $this->nse->fiiDii();
+        if ($rows) {
+            Cache::put('tw.fiidii', $rows, 1800);
+            Cache::forever('tw.fiidii.last', $rows);
+
+            return $rows;
+        }
+
+        return Cache::get('tw.fiidii.last'); // last good value (may be stale)
+    }
+}

@@ -1,0 +1,552 @@
+import Alpine from 'alpinejs';
+import { createChart, CandlestickSeries, LineSeries, BaselineSeries, HistogramSeries, LineStyle, CrosshairMode, ColorType } from 'lightweight-charts';
+
+// ---------------------------------------------------------------- helpers
+const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content;
+
+async function api(url, opts = {}) {
+    const res = await fetch(url, {
+        credentials: 'same-origin',
+        ...opts,
+        headers: {
+            Accept: 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRF-TOKEN': csrf(),
+            ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+            ...(opts.headers || {}),
+        },
+    });
+    if (res.status === 401 || res.status === 419) { window.location.href = '/login'; return null; }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || data.message || `HTTP ${res.status}`), { data, status: res.status });
+    return data;
+}
+
+const nf = (d) => new Intl.NumberFormat('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = (n, d = 2) => (n === null || n === undefined || Number.isNaN(+n) ? '—' : nf(d).format(+n));
+const signed = (n, d = 2) => (n === null || n === undefined ? '—' : (n > 0 ? '+' : '') + fmt(n, d));
+const pct = (n) => (n === null || n === undefined ? '—' : signed(n, 2) + '%');
+const tone = (n) => (n > 0 ? 't-up' : n < 0 ? 't-down' : 't-muted');
+const chip = (n) => (n > 0 ? 'chip-up' : n < 0 ? 'chip-down' : 'chip-flat');
+// Indian short format for big quantities / ₹ crore
+const compact = (n) => {
+    if (n === null || n === undefined) return '—';
+    const a = Math.abs(n);
+    if (a >= 1e7) return fmt(n / 1e7, 2) + ' Cr';
+    if (a >= 1e5) return fmt(n / 1e5, 2) + ' L';
+    if (a >= 1e3) return fmt(n / 1e3, 1) + ' K';
+    return fmt(n, 0);
+};
+
+// localStorage can throw (private mode, blocked storage) — always go through these
+const ls = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } },
+};
+
+window.tw = { api, fmt, signed, pct, tone, chip, compact, ls };
+
+const isDark = () => document.documentElement.classList.contains('dark');
+
+// Run a task now and every `ms`, paused while the tab is hidden.
+function every(ms, fn) {
+    let t = null;
+    const tick = async () => { if (!document.hidden) { try { await fn(); } catch (e) { /* shown by caller */ } } t = setTimeout(tick, ms); };
+    tick();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { clearTimeout(t); tick(); } });
+    return () => clearTimeout(t);
+}
+
+// ---------------------------------------------------------------- theme
+Alpine.data('theme', () => ({
+    dark: isDark(),
+    toggle() {
+        this.dark = !this.dark;
+        document.documentElement.classList.toggle('dark', this.dark);
+        try { localStorage.setItem('tw-theme', this.dark ? 'dark' : 'light'); } catch (e) { /* storage unavailable */ }
+        window.dispatchEvent(new CustomEvent('tw-theme', { detail: this.dark }));
+    },
+}));
+
+// ---------------------------------------------------------------- dashboard data
+Alpine.data('dashboard', (cfg) => ({
+    snap: null, opt: null, tech: null, news: [], fii: null, comments: [],
+    err: { snap: null, opt: null, news: null, fii: null },
+    newsTab: 'all', flash: {}, prev: {},
+    ...window.tw,
+
+    init() {
+        every(cfg.refresh * 1000, () => this.loadSnapshot());
+        every(60_000, () => this.loadOptions());
+        every(300_000, () => this.loadNews());
+        every(1_800_000, () => this.loadFii());
+        every(30_000, () => this.loadCommentary());
+        window.addEventListener('tw-tech', (e) => { this.tech = e.detail; });
+    },
+
+    async loadSnapshot() {
+        try {
+            const s = await api(cfg.urls.snapshot);
+            if (!s) return;
+            // flash cells whose price moved
+            for (const k of ['nifty', 'banknifty', 'vix', 'nifty_fut']) {
+                const lp = s.indices?.[k]?.lp;
+                if (this.prev[k] !== undefined && lp !== undefined && lp !== this.prev[k]) {
+                    this.flash[k] = lp > this.prev[k] ? 'flash-up' : 'flash-down';
+                    setTimeout(() => (this.flash[k] = ''), 900);
+                }
+                this.prev[k] = lp;
+            }
+            this.snap = s; this.err.snap = null;
+        } catch (e) { this.err.snap = e.message; }
+    },
+    async loadOptions() {
+        try { const o = await api(cfg.urls.options); this.opt = o?.unavailable ? null : o; this.err.opt = o?.unavailable ? 'Option chain unavailable right now.' : null;
+            window.dispatchEvent(new CustomEvent('tw-options', { detail: this.opt }));
+        } catch (e) { this.err.opt = e.message; }
+    },
+    async loadNews() {
+        try { this.news = (await api(cfg.urls.news))?.items || []; this.err.news = null; } catch (e) { this.err.news = e.message; }
+    },
+    async loadFii() {
+        try { this.fii = (await api(cfg.urls.fii))?.rows || null; this.err.fii = this.fii ? null : 'NSE did not respond. Will retry.'; } catch (e) { this.err.fii = e.message; }
+    },
+    async loadCommentary() {
+        try { this.comments = (await api(cfg.urls.commentary))?.items || []; } catch (e) { /* keep last */ }
+    },
+
+    q(key) { return this.snap?.indices?.[key] || null; },
+    get filteredNews() { return this.newsTab === 'all' ? this.news : this.news.filter((n) => n.category === this.newsTab); },
+    get pcrPos() { const p = this.opt?.pcr ?? 1; return Math.max(0, Math.min(100, ((p - 0.5) / 1.2) * 100)); },
+    get vixMood() {
+        const v = this.q('vix')?.lp; if (!v) return null;
+        return v < 12 ? 'Calm — option premiums cheap' : v < 16 ? 'Normal volatility' : v < 20 ? 'Elevated — wider swings' : 'High fear — size down';
+    },
+    oiMax() { return Math.max(1, ...(this.opt?.strikes || []).flatMap((r) => [r.ce_oi, r.pe_oi])); },
+    fiiNet(cat) { const r = (this.fii || []).find((x) => x.category.toUpperCase().startsWith(cat)); return r ? r.net : null; },
+    fiiRow(cat) { return (this.fii || []).find((x) => x.category.toUpperCase().startsWith(cat)) || null; },
+}));
+
+// ---------------------------------------------------------------- live chart
+Alpine.data('liveChart', (cfg) => ({
+    tf: 5, loading: true, error: null, show: { ema: true, vwap: true, levels: true, trend: true, pivots: false, oi: true, sma200: false },
+    meta: null,
+
+    init() {
+        this.chart = null; this.series = {}; this.priceLines = []; this.trendSeries = []; this.oiData = null; this.lastData = null;
+        try { const s = JSON.parse(localStorage.getItem('tw-chart') || 'null'); if (s) { this.tf = s.tf ?? 5; Object.assign(this.show, s.show || {}); } } catch (e) { /* ignore */ }
+        this.build();
+        this.stop = every(cfg.refresh * 1000, () => this.load(false));
+        window.addEventListener('tw-theme', () => this.applyTheme());
+        window.addEventListener('tw-options', (e) => { this.oiData = e.detail; this.drawLevels(); });
+        this.$watch('show', () => { this.persist(); this.render(this.lastData, false); }, { deep: true });
+    },
+    persist() { try { localStorage.setItem('tw-chart', JSON.stringify({ tf: this.tf, show: this.show })); } catch (e) { /* ignore */ } },
+
+    colors() {
+        const d = isDark();
+        return { bg: d ? '#11141b' : '#ffffff', text: d ? '#cbd5e1' : '#334155', grid: d ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.06)', border: d ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.12)' };
+    },
+    applyTheme() {
+        if (!this.chart) return;
+        const c = this.colors();
+        this.chart.applyOptions({ layout: { background: { type: ColorType.Solid, color: c.bg }, textColor: c.text }, grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } }, rightPriceScale: { borderColor: c.border }, timeScale: { borderColor: c.border } });
+    },
+    build() {
+        const c = this.colors();
+        this.chart = createChart(this.$refs.chart, {
+            autoSize: true,
+            layout: { background: { type: ColorType.Solid, color: c.bg }, textColor: c.text, fontFamily: 'Inter, system-ui, sans-serif', panes: { separatorColor: c.border } },
+            grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
+            crosshair: { mode: CrosshairMode.Normal },
+            rightPriceScale: { borderColor: c.border },
+            timeScale: { borderColor: c.border, timeVisible: true, secondsVisible: false, rightOffset: 6 },
+            localization: { priceFormatter: (p) => nf(2).format(p) },
+        });
+        this.series.candles = this.chart.addSeries(CandlestickSeries, {
+            upColor: '#2563eb', borderUpColor: '#2563eb', wickUpColor: '#2563eb',
+            downColor: '#dc2626', borderDownColor: '#dc2626', wickDownColor: '#dc2626',
+        });
+        const line = (color, width = 1.5, style = LineStyle.Solid) => this.chart.addSeries(LineSeries, { color, lineWidth: width, lineStyle: style, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+        this.series.ema9 = line('#f59e0b', 1);
+        this.series.ema20 = line('#8b5cf6');
+        this.series.ema50 = line('#0ea5e9');
+        this.series.sma200 = line('#64748b', 1.5, LineStyle.Dashed);
+        this.series.vwap = line('#e11d48', 2, LineStyle.Dotted);
+        // RSI in its own pane
+        this.series.rsi = this.chart.addSeries(LineSeries, { color: '#7c3aed', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true }, 1);
+        this.series.rsi.createPriceLine({ price: 70, color: '#dc2626', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
+        this.series.rsi.createPriceLine({ price: 30, color: '#059669', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
+        try { this.chart.panes()[1]?.setHeight(90); } catch (e) { /* older API */ }
+    },
+    setTf(tf) { this.tf = tf; this.persist(); this.load(true); },
+
+    async load(fit) {
+        if (!this.lastData) fit = true;
+        try {
+            const d = await api(cfg.url + '?tf=' + this.tf);
+            if (!d) return;
+            if (!d.candles?.length) { this.error = d.error || 'No data'; this.loading = false; return; }
+            this.error = null; this.lastData = d; this.meta = { source: d.source, summary: d.summary };
+            this.render(d, fit);
+            window.dispatchEvent(new CustomEvent('tw-tech', { detail: d }));
+        } catch (e) { this.error = e.message; }
+        this.loading = false;
+    },
+
+    render(d, fit) {
+        if (!d) return;
+        this.series.candles.setData(d.candles);
+        this.series.ema9.setData(this.show.ema ? d.ema9 : []);
+        this.series.ema20.setData(this.show.ema ? d.ema20 : []);
+        this.series.ema50.setData(this.show.ema ? d.ema50 : []);
+        this.series.sma200.setData(this.show.sma200 ? d.sma200 : []);
+        this.series.vwap.setData(this.show.vwap ? d.vwap : []);
+        this.series.rsi.setData(d.rsi_series || []);
+
+        // trendlines: one 2-point line series each
+        this.trendSeries.forEach((s) => this.chart.removeSeries(s));
+        this.trendSeries = [];
+        if (this.show.trend) {
+            for (const t of d.trendlines || []) {
+                if (t.from.time >= t.to.time) continue;
+                const s = this.chart.addSeries(LineSeries, { color: t.type === 'support' ? '#2563eb' : '#dc2626', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+                s.setData([t.from, t.to]);
+                this.trendSeries.push(s);
+            }
+        }
+        this.drawLevels();
+        if (fit) this.chart.timeScale().fitContent();
+    },
+
+    drawLevels() {
+        const s = this.series.candles; const d = this.lastData;
+        if (!s || !d) return;
+        this.priceLines.forEach((l) => s.removePriceLine(l));
+        this.priceLines = [];
+        const add = (price, color, title, style = LineStyle.Solid, width = 1) => price && this.priceLines.push(s.createPriceLine({ price, color, title, lineStyle: style, lineWidth: width, axisLabelVisible: true }));
+        if (this.show.levels) {
+            (d.levels?.support || []).forEach((l, i) => add(l.price, '#2563eb', i === 0 ? 'S' : '', LineStyle.Solid, i === 0 ? 2 : 1));
+            (d.levels?.resistance || []).forEach((l, i) => add(l.price, '#dc2626', i === 0 ? 'R' : '', LineStyle.Solid, i === 0 ? 2 : 1));
+        }
+        if (this.show.pivots && d.pivots) {
+            for (const k of ['R2', 'R1', 'P', 'S1', 'S2']) add(d.pivots[k], '#94a3b8', k, LineStyle.Dotted);
+        }
+        if (this.show.oi && this.oiData) {
+            add(this.oiData.support?.[0]?.strike, '#059669', 'PE OI', LineStyle.Dashed);
+            add(this.oiData.resistance?.[0]?.strike, '#ea580c', 'CE OI', LineStyle.Dashed);
+            add(this.oiData.max_pain, '#a855f7', 'Max pain', LineStyle.LargeDashed);
+        }
+    },
+}));
+
+// ---------------------------------------------------------------- AI chat
+function md(text) {
+    const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const lines = esc.split('\n');
+    let html = ''; let list = null;
+    const inline = (s) => s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
+    for (const raw of lines) {
+        const line = raw.trimEnd();
+        const ul = line.match(/^\s*[-*•]\s+(.*)/); const ol = line.match(/^\s*\d+[.)]\s+(.*)/);
+        if (ul || ol) {
+            const type = ul ? 'ul' : 'ol';
+            if (list !== type) { if (list) html += `</${list}>`; html += `<${type}>`; list = type; }
+            html += `<li>${inline((ul || ol)[1])}</li>`;
+            continue;
+        }
+        if (list) { html += `</${list}>`; list = null; }
+        if (line.trim() === '') continue;
+        const h = line.match(/^#{1,4}\s+(.*)/);
+        html += h ? `<p><strong>${inline(h[1])}</strong></p>` : `<p>${inline(line)}</p>`;
+    }
+    if (list) html += `</${list}>`;
+    return html;
+}
+
+Alpine.data('chatWidget', (cfg) => ({
+    open: false, messages: [], input: '', sending: false, error: null, loaded: false,
+    suggestions: ['What is the market trend right now?', 'Explain today\'s PCR and max pain', 'Where are the key support and resistance levels?', 'How much should I risk per trade?'],
+    md,
+    async toggle() {
+        this.open = !this.open;
+        if (this.open && !this.loaded) {
+            try { this.messages = (await api(cfg.historyUrl))?.messages || []; } catch (e) { /* empty history */ }
+            this.loaded = true; this.scroll();
+        }
+        if (this.open) this.$nextTick(() => this.$refs.input?.focus());
+    },
+    scroll() { this.$nextTick(() => { const el = this.$refs.log; if (el) el.scrollTop = el.scrollHeight; }); },
+    async send(text) {
+        const message = (text ?? this.input).trim();
+        if (!message || this.sending) return;
+        this.input = ''; this.error = null; this.sending = true;
+        this.messages.push({ role: 'user', content: message }); this.scroll();
+        try {
+            const r = await api(cfg.sendUrl, { method: 'POST', body: JSON.stringify({ message }) });
+            this.messages.push({ role: 'assistant', content: r.reply });
+        } catch (e) {
+            this.error = e.status === 429 ? 'You are sending messages too quickly. Please wait a minute.' : e.message;
+            this.messages.pop(); this.input = message;
+        }
+        this.sending = false; this.scroll();
+    },
+    async clear() {
+        if (!confirm('Clear this conversation?')) return;
+        await api(cfg.historyUrl, { method: 'DELETE' }); this.messages = [];
+    },
+}));
+
+// ---------------------------------------------------------------- trade journal: quick-entry drawer
+const nowLocal = () => { const d = new Date(); d.setSeconds(0, 0); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+const blankTrade = () => ({
+    id: null, instrument_id: null, symbol: '', instrument_name: '', segment: 'options', exchange: '', underlying: '', expiry: null, strike: null, option_type: null, lot_size: 1,
+    direction: 'buy', product: null, entry_at: nowLocal(), exit_at: '', quantity: '', entry_price: '', exit_price: '', stop_loss: '', target: '', charges: '',
+    strategy_id: '', emotion: '', confidence: null, execution_rating: null, followed_plan: null, mistakes: [], thoughts: '', lessons: '', screenshots: [], ai_review: null,
+});
+
+Alpine.data('journalForm', (cfg) => ({
+    open: false, saving: false, errors: {}, message: '', form: blankTrade(), closed: false, more: false,
+    q: '', results: [], searching: false, showResults: false, searchNote: '', activeIdx: -1,
+    strategies: cfg.strategies, newStrategy: '', addingStrategy: false,
+    files: [], dirty: false, aiBusy: false,
+    ...window.tw, md,
+
+    init() {
+        this._t = null;
+        window.addEventListener('keydown', (e) => {
+            const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+            if (!this.open && !typing && (e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey) { e.preventDefault(); this.openNew(); }
+            if (this.open && e.key === 'Escape') this.close();
+            if (this.open && (e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); this.save(false); }
+        });
+        window.addEventListener('journal-edit', (e) => this.openEdit(e.detail));
+        window.addEventListener('journal-duplicate', (e) => this.duplicate(e.detail));
+        window.addEventListener('journal-new', () => this.openNew());
+        // paste screenshots anywhere while the drawer is open
+        window.addEventListener('paste', (e) => { if (this.open) { const f = [...(e.clipboardData?.files || [])].filter((x) => x.type.startsWith('image/')); if (f.length) { e.preventDefault(); this.addFiles(f); } } });
+        const last = (() => { try { return JSON.parse(localStorage.getItem('tw-journal-last') || 'null'); } catch (e) { return null; } })();
+        this.lastUsed = last;
+    },
+
+    // ---------- open / close
+    reset(t = null) {
+        this.form = Object.assign(blankTrade(), t || {});
+        if (!t && this.lastUsed) { this.form.segment = this.lastUsed.segment || 'options'; this.form.strategy_id = this.lastUsed.strategy_id || ''; }
+        this.closed = !!(this.form.exit_price !== '' && this.form.exit_price !== null && this.form.exit_at);
+        this.q = this.form.symbol ? (this.form.instrument_name || this.form.symbol) : '';
+        this.files.forEach((f) => URL.revokeObjectURL(f.url)); this.files = [];
+        this.errors = {}; this.message = ''; this.results = []; this.showResults = false;
+        this.more = !!(this.form.thoughts || this.form.lessons || this.form.emotion || (this.form.mistakes || []).length);
+    },
+    openNew() { this.reset(); this.open = true; this.$nextTick(() => this.$refs.instrument?.focus()); },
+    async openEdit(id) {
+        try { const r = await api(cfg.urls.show.replace('__ID__', id)); this.reset(this.normalize(r.trade)); this.open = true; } catch (e) { alert(e.message); }
+    },
+    async duplicate(id) {
+        try { const r = await api(cfg.urls.duplicate.replace('__ID__', id)); this.reset(this.normalize(r.trade)); this.form.id = null; this.closed = false; this.open = true; this.$nextTick(() => this.$refs.entry?.focus()); } catch (e) { alert(e.message); }
+    },
+    normalize(t) { const o = {}; for (const [k, v] of Object.entries(t)) o[k] = v === null && !['confidence', 'execution_rating', 'followed_plan', 'expiry', 'strike', 'option_type', 'instrument_id', 'id', 'ai_review'].includes(k) ? '' : v; return o; },
+    close() { this.open = false; if (this.dirty) window.location.reload(); },
+
+    // ---------- instrument autocomplete
+    onType() {
+        this.form.instrument_id = null; this.form.symbol = this.q.trim().toUpperCase(); this.form.instrument_name = '';
+        clearTimeout(this._t);
+        if (this.q.trim().length < 2) { this.results = []; this.showResults = false; return; }
+        this._t = setTimeout(() => this.search(), 250);
+    },
+    async search() {
+        this.searching = true; this.searchNote = '';
+        try {
+            const r = await api(cfg.urls.instruments + '?q=' + encodeURIComponent(this.q.trim()));
+            this.results = r.items || []; this.searchNote = r.error || (this.results.length ? '' : 'No match — keep typing, or save it as a manual symbol.');
+            this.showResults = true; this.activeIdx = this.results.length ? 0 : -1;
+        } catch (e) { this.searchNote = 'Search unavailable — you can type the symbol manually.'; }
+        this.searching = false;
+    },
+    navResults(d) { if (!this.results.length) return; this.activeIdx = (this.activeIdx + d + this.results.length) % this.results.length; },
+    pickActive() { if (this.showResults && this.results[this.activeIdx]) this.pick(this.results[this.activeIdx]); },
+    pick(i) {
+        Object.assign(this.form, { instrument_id: i.id, symbol: i.symbol, instrument_name: i.name, segment: i.segment, exchange: i.exchange, underlying: i.underlying, expiry: i.expiry, strike: i.strike, option_type: i.option_type, lot_size: i.lot_size || 1 });
+        this.q = i.name; this.showResults = false;
+        if (!this.form.quantity && i.lot_size > 1) this.form.quantity = i.lot_size;
+        this.$nextTick(() => (this.form.lot_size > 1 ? this.$refs.lots : this.$refs.qty)?.focus());
+    },
+    segmentLabel(s) { return { equity: 'Equity', futures: 'Futures', options: 'Options' }[s] || s; },
+
+    // ---------- quantity in lots
+    get lots() { return this.form.lot_size > 1 && this.form.quantity ? +(this.form.quantity / this.form.lot_size).toFixed(2) : ''; },
+    set lots(v) { this.form.quantity = v === '' ? '' : Math.round(+v * this.form.lot_size); },
+
+    // ---------- live P&L preview
+    num(v) { return v === '' || v === null || v === undefined ? null : +v; },
+    get gross() { const e = this.num(this.form.entry_price), x = this.num(this.form.exit_price), q = this.num(this.form.quantity); if (!this.closed || e === null || x === null || !q) return null; return (x - e) * q * (this.form.direction === 'sell' ? -1 : 1); },
+    get net() { return this.gross === null ? null : this.gross - (this.num(this.form.charges) || 0); },
+    get riskAmt() { const e = this.num(this.form.entry_price), sl = this.num(this.form.stop_loss), q = this.num(this.form.quantity); return e !== null && sl !== null && q ? Math.abs(e - sl) * q : null; },
+    get rMultiple() { return this.gross !== null && this.riskAmt ? this.gross / this.riskAmt : null; },
+    get plannedRR() { const e = this.num(this.form.entry_price), sl = this.num(this.form.stop_loss), t = this.num(this.form.target); return e !== null && sl !== null && t !== null && e !== sl ? Math.abs(t - e) / Math.abs(e - sl) : null; },
+    get slWarning() {
+        const e = this.num(this.form.entry_price), sl = this.num(this.form.stop_loss), t = this.num(this.form.target); const buy = this.form.direction === 'buy';
+        if (e !== null && sl !== null && (buy ? sl >= e : sl <= e)) return 'Stop-loss is on the wrong side of entry for a ' + (buy ? 'buy' : 'sell') + '.';
+        if (e !== null && t !== null && (buy ? t <= e : t >= e)) return 'Target is on the wrong side of entry for a ' + (buy ? 'buy' : 'sell') + '.';
+        return '';
+    },
+    setClosed(v) { this.closed = v; if (v && !this.form.exit_at) this.form.exit_at = nowLocal(); if (v) this.$nextTick(() => this.$refs.exit?.focus()); },
+    toggleMistake(k) { const m = this.form.mistakes || []; this.form.mistakes = m.includes(k) ? m.filter((x) => x !== k) : [...m, k]; },
+
+    // ---------- strategies
+    async addStrategy() {
+        const name = this.newStrategy.trim(); if (!name) return;
+        try {
+            const r = await api(cfg.urls.strategies, { method: 'POST', body: JSON.stringify({ name }) });
+            if (!this.strategies.find((s) => s.id === r.strategy.id)) this.strategies.push(r.strategy);
+            this.form.strategy_id = r.strategy.id; this.newStrategy = ''; this.addingStrategy = false;
+        } catch (e) { alert(e.message); }
+    },
+
+    // ---------- screenshots (pick, drop, paste)
+    get shotCount() { return (this.form.screenshots || []).length + this.files.length; },
+    addFiles(list) {
+        for (const f of list) {
+            if (!f.type.startsWith('image/')) continue;
+            if (this.shotCount >= cfg.maxShots) { this.message = `Up to ${cfg.maxShots} screenshots per trade.`; break; }
+            if (f.size > cfg.maxKb * 1024) { this.message = `${f.name || 'Image'} is larger than ${Math.round(cfg.maxKb / 1024)} MB.`; continue; }
+            const named = f.name && f.name !== 'image.png' ? f : new File([f], `screenshot-${Date.now()}.png`, { type: f.type });
+            this.files.push({ file: named, url: URL.createObjectURL(named) });
+        }
+    },
+    removeFile(i) { URL.revokeObjectURL(this.files[i].url); this.files.splice(i, 1); },
+    async removeExisting(s) {
+        if (!confirm('Delete this screenshot?')) return;
+        try { const r = await api(cfg.urls.shotDelete.replace('__ID__', this.form.id).replace('__I__', s.index), { method: 'DELETE' }); this.form.screenshots = r.trade.screenshots; this.dirty = true; } catch (e) { alert(e.message); }
+    },
+
+    // ---------- save
+    async save(another) {
+        if (this.saving) return;
+        this.saving = true; this.errors = {}; this.message = '';
+        const fd = new FormData();
+        const f = { ...this.form };
+        if (!this.closed) { f.exit_price = ''; f.exit_at = ''; }
+        if (!f.symbol) f.symbol = this.q.trim().toUpperCase();
+        for (const [k, v] of Object.entries(f)) {
+            if (['id', 'screenshots', 'ai_review'].includes(k)) continue;
+            if (k === 'mistakes') { (v || []).forEach((m) => fd.append('mistakes[]', m)); continue; }
+            if (k === 'followed_plan') { if (v !== null && v !== '') fd.append(k, v ? '1' : '0'); continue; }
+            fd.append(k, v === null || v === undefined ? '' : v);
+        }
+        this.files.forEach((x) => fd.append('screenshots[]', x.file));
+        const url = f.id ? cfg.urls.update.replace('__ID__', f.id) : cfg.urls.store;
+        try {
+            const res = await fetch(url, { method: 'POST', body: fd, credentials: 'same-origin', headers: { Accept: 'application/json', 'X-CSRF-TOKEN': csrf(), 'X-Requested-With': 'XMLHttpRequest' } });
+            const data = await res.json().catch(() => ({}));
+            if (res.status === 422) { this.errors = data.errors || {}; this.message = data.message || 'Please fix the highlighted fields.'; this.saving = false; return; }
+            if (!res.ok) throw new Error(data.message || `Could not save (HTTP ${res.status}).`);
+            this.dirty = true;
+            try { localStorage.setItem('tw-journal-last', JSON.stringify({ segment: f.segment, strategy_id: f.strategy_id })); } catch (e) { /* ignore */ }
+            this.lastUsed = { segment: f.segment, strategy_id: f.strategy_id };
+            if (another) { this.reset(); this.message = '✓ Saved. Ready for the next trade.'; this.$nextTick(() => this.$refs.instrument?.focus()); }
+            else { this.open = false; window.location.reload(); }
+        } catch (e) { this.message = e.message; }
+        this.saving = false;
+    },
+    err(k) { return this.errors[k]?.[0] || ''; },
+
+    async aiReview() {
+        if (!this.form.id || this.aiBusy) return;
+        this.aiBusy = true;
+        try { const r = await api(cfg.urls.aiTrade.replace('__ID__', this.form.id), { method: 'POST' }); this.form.ai_review = r.review; }
+        catch (e) { this.form.ai_review = '⚠ ' + e.message; }
+        this.aiBusy = false;
+    },
+}));
+
+// Inline "close position" popover in the trade list
+Alpine.data('quickClose', (url) => ({
+    open: false, price: '', busy: false, error: '',
+    async submit() {
+        if (!this.price) return;
+        this.busy = true; this.error = '';
+        try { await api(url, { method: 'POST', body: JSON.stringify({ exit_price: this.price }) }); window.location.reload(); }
+        catch (e) { this.error = e.message; this.busy = false; }
+    },
+}));
+
+// ---------------------------------------------------------------- journal performance charts
+// Profit/loss polarity = brand blue / red (validated CVD-safe pair, light + dark).
+const PNL = () => (isDark() ? { up: '#3b82f6', down: '#ef4444', upFill: 'rgba(59,130,246,0.18)', downFill: 'rgba(239,68,68,0.18)' } : { up: '#2563eb', down: '#dc2626', upFill: 'rgba(37,99,235,0.14)', downFill: 'rgba(220,38,38,0.14)' });
+const istDate = (t) => new Date(t * 1000).toLocaleString('en-IN', { timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric' });
+
+Alpine.data('journalCharts', (stats) => ({
+    tip: { show: false, x: 0, y: 0, html: '' },
+    ...window.tw,
+    init() {
+        this.charts = [];
+        this.$nextTick(() => { this.drawEquity(); this.drawDaily(); });
+        window.addEventListener('tw-theme', () => { this.charts.forEach((c) => c.remove()); this.charts = []; this.drawEquity(); this.drawDaily(); });
+    },
+    base(el) {
+        const d = isDark();
+        const c = createChart(el, {
+            autoSize: true,
+            layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: d ? '#9c9c9c' : '#666666', fontFamily: 'Inter, system-ui, sans-serif' },
+            grid: { vertLines: { visible: false }, horzLines: { color: d ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.06)' } },
+            rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: false },
+            crosshair: { mode: CrosshairMode.Magnet },
+            localization: { priceFormatter: (p) => '₹' + nf(0).format(p) },
+            handleScroll: false, handleScale: false,
+        });
+        this.charts.push(c);
+        return c;
+    },
+    tooltip(chart, el, render) {
+        chart.subscribeCrosshairMove((p) => {
+            if (!p.time || !p.point || p.point.x < 0 || p.point.y < 0) { this.tip.show = false; return; }
+            const html = render(p.time); if (!html) { this.tip.show = false; return; }
+            const w = el.clientWidth;
+            this.tip = { show: true, x: Math.min(p.point.x + 14, w - 190), y: Math.max(0, p.point.y - 10), html, el: el.id };
+        });
+    },
+    drawEquity() {
+        const el = this.$refs.equity; if (!el || !stats.curve.length) return;
+        const c = PNL(); const chart = this.base(el);
+        const s = chart.addSeries(BaselineSeries, {
+            baseValue: { type: 'price', price: 0 }, lineWidth: 2,
+            topLineColor: c.up, topFillColor1: c.upFill, topFillColor2: 'rgba(0,0,0,0)',
+            bottomLineColor: c.down, bottomFillColor1: 'rgba(0,0,0,0)', bottomFillColor2: c.downFill,
+            priceLineVisible: false, lastValueVisible: true,
+        });
+        s.setData(stats.curve.map((p) => ({ time: p.time, value: p.value })));
+        s.createPriceLine({ price: 0, color: isDark() ? '#555' : '#bbb', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false });
+        chart.timeScale().fitContent();
+        const byTime = Object.fromEntries(stats.curve.map((p) => [p.time, p]));
+        this.tooltip(chart, el, (t) => { const p = byTime[t]; if (!p) return ''; return `<p class="font-semibold">${istDate(t)}</p><p>Cumulative <b class="num">₹${fmt(p.value, 0)}</b></p><p class="t-muted">${p.symbol}: <span class="num">${p.pnl > 0 ? '+' : ''}₹${fmt(p.pnl, 0)}</span></p>`; });
+    },
+    drawDaily() {
+        const el = this.$refs.daily; if (!el || !stats.daily.length) return;
+        const c = PNL(); const chart = this.base(el);
+        const s = chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false, base: 0 });
+        const data = stats.daily.map((d) => ({ time: d.date, value: d.pnl, color: d.pnl >= 0 ? c.up : c.down }));
+        s.setData(data);
+        chart.timeScale().fitContent();
+        const byDate = Object.fromEntries(stats.daily.map((d) => [d.date, d]));
+        this.tooltip(chart, el, (t) => {
+            const key = typeof t === 'string' ? t : `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+            const d = byDate[key]; if (!d) return '';
+            return `<p class="font-semibold">${new Date(key + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })}</p><p>Net <b class="num">${d.pnl > 0 ? '+' : ''}₹${fmt(d.pnl, 0)}</b></p><p class="t-muted">${d.trades} trades · ${d.wins} wins</p>`;
+        });
+    },
+}));
+
+Alpine.data('aiPeriod', (url) => ({
+    busy: false, text: '', error: '', md,
+    async run() {
+        this.busy = true; this.error = '';
+        try { const r = await api(url, { method: 'POST' }); this.text = r.review; } catch (e) { this.error = e.message; }
+        this.busy = false;
+    },
+}));
+
+window.Alpine = Alpine;
+Alpine.start();
