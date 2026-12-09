@@ -1,0 +1,30 @@
+# ---------------------------------------------------------------------------
+# Tradingwise — root .htaccess for shared hosting (e.g. Hostinger) where the
+# whole Laravel project sits inside public_html.
+#
+# Every request is sent into /public, so .env, vendor/, storage/, config/ etc.
+# can never be downloaded directly. If your host lets you point the domain's
+# document root at the /public folder instead, do that — this file is then
+# simply ignored.
+# ---------------------------------------------------------------------------
+
+Options -Indexes
+
+# Never serve dotfiles (.env, .git, .htaccess …) from the project root
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Let Let's Encrypt / host verification through
+    RewriteRule ^\.well-known/ - [L]
+
+    # Block hidden folders such as .git anywhere in the path
+    RewriteRule (^|/)\.(?!well-known/) - [F,L]
+
+    # Send everything else to Laravel's public folder
+    RewriteCond %{REQUEST_URI} !^/public/
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
