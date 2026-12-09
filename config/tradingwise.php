@@ -66,5 +66,27 @@ return [
         'max_screenshot_kb' => 6144,
     ],
 
+    // Broker trade import (each user connects their own account from Journal → Brokers)
+    'brokers' => [
+        'fyers_api_base' => env('FYERS_API_BASE', 'https://api-t1.fyers.in/api/v3'),
+        'dhan_api_base' => env('DHAN_API_BASE', 'https://api.dhan.co/v2'),
+        // Sahi documents its paths but not its hosts; override here if Sahi tells you different ones.
+        'sahi_auth_base' => env('SAHI_AUTH_BASE', 'https://apis.sahi.com'),
+        'sahi_api_base' => env('SAHI_API_BASE', 'https://apis.sahi.com'),
+        'sync_days_back' => (int) env('BROKER_SYNC_DAYS', 7), // Dhan only: how far back "Sync" looks
+    ],
+
+    // Used only when a broker doesn't report charges (Fyers, Sahi). Estimates, NSE rates from 1 Apr 2026.
+    // Percentages are of turnover (premium × qty for options).
+    'charges' => [
+        'brokerage_per_order' => 20,
+        'options' => ['stt_sell' => 0.15, 'txn' => 0.03503, 'stamp_buy' => 0.003],
+        'futures' => ['stt_sell' => 0.05, 'txn' => 0.00173, 'stamp_buy' => 0.002],
+        'equity_intraday' => ['stt_sell' => 0.025, 'txn' => 0.00297, 'stamp_buy' => 0.003],
+        'equity_delivery' => ['stt_sell' => 0.1, 'stt_buy' => 0.1, 'txn' => 0.00297, 'stamp_buy' => 0.015],
+        'sebi_per_crore' => 10,
+        'gst' => 18,
+    ],
+
     'http_timeout' => (int) env('MARKET_HTTP_TIMEOUT', 8),
 ];

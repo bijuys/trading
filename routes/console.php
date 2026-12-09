@@ -29,6 +29,11 @@ Schedule::call(function () {
     app(\App\Services\Market\MarketDataService::class)->options();
 })->everyThreeMinutes()->weekdays()->between('09:15', '15:31')->timezone('Asia/Kolkata')->name('oi-snapshot')->withoutOverlapping(2);
 
+// Import trades from users' connected brokers: every 15 min while the market is open, plus a final pass after close
+Schedule::command('tradingwise:broker-sync')->everyFifteenMinutes()->weekdays()->between('09:30', '15:31')
+    ->timezone('Asia/Kolkata')->withoutOverlapping(14);
+Schedule::command('tradingwise:broker-sync')->weekdays()->at('15:45')->timezone('Asia/Kolkata')->name('broker-sync-close');
+
 // Heartbeat so the admin panel can tell whether the scheduler is running
 Schedule::call(fn () => Cache::forever('tw.scheduler.heartbeat', now()->toIso8601String()))->everyMinute()->name('heartbeat');
 

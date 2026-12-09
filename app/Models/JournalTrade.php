@@ -46,6 +46,16 @@ class JournalTrade extends Model
         return $this->belongsTo(Strategy::class);
     }
 
+    public function brokerConnection(): BelongsTo
+    {
+        return $this->belongsTo(BrokerConnection::class);
+    }
+
+    public function isImported(): bool
+    {
+        return $this->source !== null && $this->source !== 'manual';
+    }
+
     public function instrument(): BelongsTo
     {
         return $this->belongsTo(Instrument::class);
@@ -129,6 +139,8 @@ class JournalTrade extends Model
                 'url' => route('journal.screenshot', [$this->id, $i]),
             ])->all(),
             'ai_review' => $this->ai_review,
+            'source' => $this->source ?? 'manual',
+            'imported' => $this->isImported(),
         ];
     }
 }

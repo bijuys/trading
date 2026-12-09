@@ -209,6 +209,102 @@ class InstrumentService
         return $disk->path($name);
     }
 
+    /**
+     * Find the instrument a broker fill refers to. $hint has either `fyers_symbol` (e.g. NSE:NIFTY26DEC24000CE)
+     * or the contract fields: exchange, segment, underlying, expiry (Y-m-d), strike, option_type.
+     * Looks in the database first, then today's Fyers symbol master. Returns null for unknown / expired contracts.
+     */
+    public function resolve(array $hint): ?Instrument
+    {
+        $q = Instrument::query();
+        if (! empty($hint['fyers_symbol'])) {
+            $q->where('symbol', $hint['fyers_symbol']);
+        } else {
+            if (empty($hint['underlying'])) {
+                return null;
+            }
+            $q->where('underlying', strtoupper($hint['underlying']))->where('segment', $hint['segment']);
+            if (! empty($hint['exchange'])) {
+                $q->where('exchange', $hint['exchange']);
+            }
+            if ($hint['segment'] !== 'equity') {
+                if (empty($hint['expiry'])) {
+                    return null;
+                }
+                if (! empty($hint['month_only'])) { // monthly contract: any expiry in that month, latest wins
+                    $q->whereBetween('expiry', [substr($hint['expiry'], 0, 7).'-01', substr($hint['expiry'], 0, 7).'-31'])->orderByDesc('expiry');
+                } else {
+                    $q->whereDate('expiry', $hint['expiry']);
+                }
+            }
+            if ($hint['segment'] === 'options') {
+                $q->where('option_type', $hint['option_type'])->where('strike', (float) $hint['strike']);
+            }
+        }
+        if ($found = $q->first()) {
+            return $found;
+        }
+
+        $key = 'tw.instr.resolve.'.md5(json_encode($hint));
+        if (Cache::has($key)) {
+            return null;
+        }
+        Cache::put($key, true, now()->addHours(6));
+
+        $files = ($hint['segment'] ?? '') === 'equity' ? ['NSE_CM'] : ['NSE_FO', 'BSE_FO'];
+        if (! empty($hint['fyers_symbol'])) {
+            $files = str_starts_with($hint['fyers_symbol'], 'BSE:') ? ['BSE_FO'] : (preg_match('/-(EQ|BE|BZ|SM|ST)$/', $hint['fyers_symbol']) ? ['NSE_CM'] : ['NSE_FO']);
+        }
+        $today = Carbon::today('Asia/Kolkata')->getTimestamp();
+        $best = null;
+        foreach ($files as $file) {
+            $path = $this->masterPath($file);
+            if (! $path || ! ($fh = @fopen($path, 'r'))) {
+                continue;
+            }
+            while (($row = fgetcsv($fh, 2000, ',', '"', '')) !== false) {
+                if (count($row) < 17) {
+                    continue;
+                }
+                if (! empty($hint['fyers_symbol'])) {
+                    if (trim($row[9]) !== $hint['fyers_symbol']) {
+                        continue;
+                    }
+                } elseif (strtoupper(trim($row[13])) !== strtoupper($hint['underlying'])) {
+                    continue;
+                }
+                $p = $this->parseRow($row, $file);
+                if (! $p || ($p['expiry_ts'] && $p['expiry_ts'] < $today)) {
+                    continue;
+                }
+                if (empty($hint['fyers_symbol'])) {
+                    $sameExpiry = ! empty($hint['month_only'])
+                        ? substr((string) $p['expiry'], 0, 7) === substr($hint['expiry'], 0, 7)
+                        : $p['expiry'] === $hint['expiry'];
+                    if ($p['segment'] !== $hint['segment']
+                        || ($p['segment'] !== 'equity' && ! $sameExpiry)
+                        || ($p['segment'] === 'options' && ($p['option_type'] !== $hint['option_type'] || abs((float) $p['strike'] - (float) $hint['strike']) > 0.001))) {
+                        continue;
+                    }
+                }
+                unset($p['expiry_ts']);
+                if (! $best || ($p['expiry'] ?? '') > ($best['expiry'] ?? '')) {
+                    $best = $p;
+                }
+                if (! empty($hint['fyers_symbol']) || empty($hint['month_only'])) {
+                    break 2;
+                }
+            }
+            fclose($fh);
+            $fh = null;
+        }
+        if (! empty($fh)) {
+            fclose($fh);
+        }
+
+        return $best ? Instrument::updateOrCreate(['symbol' => $best['symbol']], $best) : null;
+    }
+
     /** Delete expired derivatives and yesterday's master files. Returns number of instruments removed. */
     public function pruneExpired(): int
     {

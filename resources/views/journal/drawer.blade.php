@@ -9,11 +9,15 @@
         {{-- Header --}}
         <div class="flex items-center gap-3 border-b border-slate-100 px-5 py-3 dark:border-white/5">
             <h2 class="text-base font-bold" x-text="form.id ? 'Edit trade' : 'Log a trade'"></h2>
+            <span x-show="form.imported" x-cloak class="chip-blue" x-text="'Imported · ' + (form.source || '').replace(/^./, c => c.toUpperCase())"></span>
             <span class="hidden text-[11px] t-muted sm:inline"><kbd class="rounded border px-1 dark:border-white/10">Ctrl</kbd>+<kbd class="rounded border px-1 dark:border-white/10">Enter</kbd> save · <kbd class="rounded border px-1 dark:border-white/10">Esc</kbd> close</span>
             <button @click="close()" class="ml-auto rounded-lg p-1.5 hover:bg-slate-100 dark:hover:bg-white/5" aria-label="Close"><x-icon name="close" class="h-5 w-5"/></button>
         </div>
 
         <div class="flex-1 space-y-5 overflow-y-auto px-5 py-4 scroll-thin" @keydown.enter.ctrl.prevent="save(false)">
+            <p x-show="form.imported" x-cloak class="rounded-xl bg-brand-50 px-3 py-2 text-xs text-brand-800 dark:bg-brand-500/10 dark:text-brand-200">
+                Entry, exit, times, quantity and charges came from your broker. Add your stop-loss, target, strategy, thoughts and rating below — later syncs keep what you write.
+            </p>
 
             {{-- 1. Side --}}
             <div class="grid grid-cols-2 gap-2">

@@ -26,6 +26,7 @@ class JournalController extends Controller
     {
         $user = $request->user();
         $f = $this->filters($request);
+        $this->autoSyncBrokers($user);
 
         $trades = $this->filtered($request, $f)
             ->with('strategy:id,name')
@@ -41,6 +42,7 @@ class JournalController extends Controller
             'trades' => $trades,
             'f' => $f,
             'strategies' => Strategy::availableTo($user)->get(['id', 'name', 'user_id']),
+            'brokers' => $user->brokerConnections()->get(),
             'kpi' => [
                 'today' => $sum(today()),
                 'week' => $sum(now()->startOfWeek()),
@@ -126,6 +128,8 @@ class JournalController extends Controller
         unset($copy['id'], $copy['exit_price'], $copy['exit_at'], $copy['screenshots'], $copy['ai_review'], $copy['thoughts'], $copy['lessons'], $copy['mistakes']);
         $copy['entry_at'] = now()->format('Y-m-d\TH:i');
         $copy['entry_price'] = null;
+        $copy['imported'] = false;
+        $copy['source'] = 'manual';
 
         return response()->json(['trade' => $copy + ['mistakes' => [], 'screenshots' => []]]);
     }
@@ -267,6 +271,79 @@ class JournalController extends Controller
 
     // ------------------------------------------------------------------ helpers
 
+    /** Trading calendar: realised net P&L per day (by exit date) for a month, plus month totals for the year. */
+    public function calendar(Request $request)
+    {
+        $user = $request->user();
+        $month = preg_match('/^\d{4}-\d{2}$/', (string) $request->query('month'))
+            ? Carbon::createFromFormat('Y-m-d', $request->query('month').'-01')->startOfDay()
+            : now()->startOfMonth();
+        $month = $month->copy()->startOfMonth();
+
+        $rows = $user->journalTrades()->where('status', 'closed')
+            ->whereBetween('exit_at', [$month->copy()->startOfMonth(), $month->copy()->endOfMonth()])
+            ->get(['exit_at', 'net_pnl', 'gross_pnl', 'charges']);
+        $days = $rows->groupBy(fn ($t) => $t->exit_at->toDateString())->map(fn ($g) => [
+            'net' => round($g->sum('net_pnl'), 2),
+            'trades' => $g->count(),
+            'wins' => $g->where('net_pnl', '>', 0)->count(),
+            'charges' => round($g->sum('charges'), 2),
+        ]);
+
+        $yearRows = $user->journalTrades()->where('status', 'closed')
+            ->whereBetween('exit_at', [$month->copy()->startOfYear(), $month->copy()->endOfYear()])
+            ->get(['exit_at', 'net_pnl']);
+        $months = collect(range(1, 12))->mapWithKeys(function ($m) use ($yearRows, $month) {
+            $g = $yearRows->filter(fn ($t) => $t->exit_at->month === $m);
+            $dayNets = $g->groupBy(fn ($t) => $t->exit_at->toDateString())->map->sum('net_pnl');
+
+            return [$m => ['net' => round($g->sum('net_pnl'), 2), 'trades' => $g->count(),
+                'green' => $dayNets->filter(fn ($v) => $v > 0)->count(), 'red' => $dayNets->filter(fn ($v) => $v < 0)->count(),
+                'key' => $month->copy()->month($m)->format('Y-m')]];
+        });
+
+        $nets = $days->pluck('net');
+        $summary = [
+            'net' => round($nets->sum(), 2),
+            'trades' => $days->sum('trades'),
+            'green' => $nets->filter(fn ($v) => $v > 0)->count(),
+            'red' => $nets->filter(fn ($v) => $v < 0)->count(),
+            'best' => $days->sortByDesc('net')->keys()->first(),
+            'worst' => $days->sortBy('net')->keys()->first(),
+            'charges' => round($days->sum('charges'), 2),
+        ];
+
+        return view('journal.calendar', [
+            'month' => $month, 'days' => $days, 'months' => $months, 'summary' => $summary,
+            'yearNet' => round($yearRows->sum('net_pnl'), 2),
+            'maxAbs' => max(1, (float) $nets->map(fn ($v) => abs($v))->max()),
+            'hasBroker' => $user->brokerConnections()->exists(),
+        ]);
+    }
+
+    /** If the scheduler isn't running, keep broker imports fresh when the user opens the journal (after the response). */
+    private function autoSyncBrokers($user): void
+    {
+        $now = now('Asia/Kolkata');
+        if ($now->isWeekend() || $now->format('H:i') < '09:20' || $now->format('H:i') > '16:30') {
+            return;
+        }
+        $due = $user->brokerConnections()->where('auto_sync', true)->where('status', 'connected')
+            ->where(fn ($q) => $q->whereNull('last_synced_at')->orWhere('last_synced_at', '<', now()->subMinutes(15)))->get();
+        foreach ($due as $c) {
+            if (! \Illuminate\Support\Facades\Cache::add('tw.broker.sync.'.$c->id, 1, 300)) {
+                continue;
+            }
+            defer(function () use ($c) {
+                try {
+                    app(\App\Services\Brokers\BrokerSync::class)->sync($c);
+                } catch (\Throwable) {
+                    // status / last_error are saved on the connection
+                }
+            });
+        }
+    }
+
     private function authorizeTrade(Request $request, JournalTrade $trade): void
     {
         abort_unless($trade->user_id === $request->user()->id, 404);
@@ -386,6 +463,7 @@ class JournalController extends Controller
             'strategy' => (int) $request->query('strategy') ?: '',
             'from' => $request->query('from'),
             'to' => $request->query('to'),
+            'closed_on' => preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $request->query('closed_on')) ? $request->query('closed_on') : '',
         ];
     }
 
@@ -400,7 +478,8 @@ class JournalController extends Controller
             ->when($f['status'] === 'loss', fn ($q) => $q->where('net_pnl', '<', 0))
             ->when($f['strategy'], fn ($q) => $q->where('strategy_id', $f['strategy']))
             ->when($f['from'], fn ($q) => $q->whereDate('entry_at', '>=', $f['from']))
-            ->when($f['to'], fn ($q) => $q->whereDate('entry_at', '<=', $f['to']));
+            ->when($f['to'], fn ($q) => $q->whereDate('entry_at', '<=', $f['to']))
+            ->when($f['closed_on'], fn ($q) => $q->where('status', 'closed')->whereDate('exit_at', $f['closed_on']));
     }
 
     /** @return array{0:?Carbon,1:Carbon,2:string} */

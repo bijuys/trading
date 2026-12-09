@@ -7,6 +7,7 @@ use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\BrokerController;
 use App\Http\Controllers\JournalController;
 use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\Route;
@@ -56,6 +57,14 @@ Route::middleware(['auth', 'approved'])->group(function () {
     Route::prefix('journal')->name('journal.')->group(function () {
         Route::get('/', [JournalController::class, 'index'])->name('index');
         Route::get('/reports', [JournalController::class, 'reports'])->name('reports');
+        Route::get('/calendar', [JournalController::class, 'calendar'])->name('calendar');
+        Route::get('/brokers', [BrokerController::class, 'index'])->name('brokers');
+        Route::get('/brokers/fyers/login', [BrokerController::class, 'fyersLogin'])->name('brokers.fyers.login');
+        Route::get('/brokers/fyers/callback', [BrokerController::class, 'fyersCallback'])->name('brokers.fyers.callback');
+        Route::post('/brokers/{broker}', [BrokerController::class, 'save'])->whereIn('broker', ['fyers', 'dhan', 'sahi'])->middleware('throttle:10,1')->name('brokers.save');
+        Route::post('/brokers/{broker}/sync', [BrokerController::class, 'sync'])->whereIn('broker', ['fyers', 'dhan', 'sahi'])->middleware('throttle:10,1')->name('brokers.sync');
+        Route::patch('/brokers/{broker}', [BrokerController::class, 'update'])->whereIn('broker', ['fyers', 'dhan', 'sahi'])->name('brokers.update');
+        Route::delete('/brokers/{broker}', [BrokerController::class, 'destroy'])->whereIn('broker', ['fyers', 'dhan', 'sahi'])->name('brokers.destroy');
         Route::get('/export', [JournalController::class, 'export'])->name('export');
         Route::get('/instruments', [JournalController::class, 'instruments'])->middleware('throttle:60,1')->name('instruments');
         Route::post('/strategies', [JournalController::class, 'storeStrategy'])->name('strategies.store');

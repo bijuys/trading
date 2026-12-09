@@ -6,6 +6,11 @@
         <button @click="show = false" class="opacity-60 hover:opacity-100" aria-label="Dismiss"><x-icon name="close" class="h-4 w-4"/></button>
     </div>
 @endif
+@if (session('error'))
+    <div class="mb-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300" role="alert">
+        <span class="flex-1">{{ session('error') }}</span>
+    </div>
+@endif
 @if ($errors->any() && ! ($hideErrorSummary ?? false))
     <div class="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
         <ul class="list-disc space-y-0.5 pl-4">

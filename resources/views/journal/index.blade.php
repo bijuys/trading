@@ -52,6 +52,36 @@
         </div>
     @endif
 
+    @if ($f['closed_on'])
+        <div class="flex flex-wrap items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-4 py-2 text-sm text-brand-800 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-200">
+            <x-icon name="calendar" class="h-4 w-4"/> Trades closed on <b>{{ \Carbon\Carbon::parse($f['closed_on'])->format('D, d M Y') }}</b>
+            <a href="{{ route('journal.calendar', ['month' => substr($f['closed_on'], 0, 7)]) }}" class="ml-auto font-semibold hover:underline">Back to calendar</a>
+            <a href="{{ route('journal.index') }}" class="font-semibold hover:underline">Show all</a>
+        </div>
+    @endif
+
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+        @if ($brokers->isEmpty())
+            <a href="{{ route('journal.brokers') }}" class="inline-flex items-center gap-1.5 rounded-full border border-dashed border-brand-300 px-3 py-1 font-semibold text-brand-700 hover:bg-brand-50 dark:border-brand-500/40 dark:text-brand-300 dark:hover:bg-brand-500/10"><x-icon name="link" class="h-3.5 w-3.5"/> Import trades automatically from Fyers, Dhan or Sahi</a>
+        @else
+            @foreach ($brokers as $bc)
+                @php $chipCls = 'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-semibold '.($bc->status === 'connected' ? 'border-slate-200 hover:bg-slate-50 dark:border-white/10 dark:hover:bg-white/5' : 'border-red-200 text-red-700 dark:border-red-500/30 dark:text-red-300'); @endphp
+                @if ($bc->broker === 'fyers' && ! $bc->hasValidToken())
+                    <a href="{{ route('journal.brokers.fyers.login') }}" class="{{ $chipCls }}" title="Fyers logins expire daily"><x-icon name="refresh" class="h-3.5 w-3.5"/> Fyers <span class="font-normal">log in</span></a>
+                @else
+                    <form method="POST" action="{{ route('journal.brokers.sync', $bc->broker) }}" class="inline">@csrf
+                        <button class="{{ $chipCls }}" title="{{ $bc->last_error ?: 'Sync now · last sync '.($bc->last_synced_at?->diffForHumans() ?? 'never') }}">
+                            <x-icon name="refresh" class="h-3.5 w-3.5"/> {{ $bc->label() }}
+                            <span class="font-normal t-muted">{{ $bc->status === 'connected' ? ($bc->last_synced_at ? $bc->last_synced_at->diffForHumans(short: true) : 'sync') : 'check' }}</span>
+                        </button>
+                    </form>
+                @endif
+            @endforeach
+            <a href="{{ route('journal.brokers') }}" class="t-muted hover:underline">Manage brokers</a>
+        @endif
+        <a href="{{ route('journal.calendar') }}" class="ml-auto inline-flex items-center gap-1 font-semibold text-brand-700 hover:underline dark:text-brand-300"><x-icon name="calendar" class="h-3.5 w-3.5"/> P&amp;L calendar</a>
+    </div>
+
     {{-- Filters --}}
     <form method="GET" class="card flex flex-wrap items-end gap-3 p-3">
         <div class="min-w-[180px] flex-1"><label class="label">Search</label><input name="q" value="{{ $f['q'] }}" placeholder="Symbol or note" class="input"></div>
@@ -82,7 +112,7 @@
                         <td class="whitespace-nowrap text-xs"><p class="font-semibold">{{ $t->entry_at->format('d M') }}</p><p class="t-muted">{{ $t->entry_at->format('H:i') }}{{ $t->exit_at ? '–'.$t->exit_at->format($t->exit_at->isSameDay($t->entry_at) ? 'H:i' : 'd M') : '' }}</p></td>
                         <td>
                             <p class="font-semibold">{{ $t->instrument_name ?: $t->symbol }}</p>
-                            <p class="text-[11px] t-muted"><span class="chip-flat">{{ $options['segments'][$t->segment] ?? $t->segment }}</span> {{ $t->symbol }}</p>
+                            <p class="text-[11px] t-muted"><span class="chip-flat">{{ $options['segments'][$t->segment] ?? $t->segment }}</span>@if ($t->isImported()) <span class="chip-blue" title="Imported from {{ ucfirst($t->source) }}">{{ ucfirst($t->source) }}</span>@endif {{ $t->symbol }}</p>
                         </td>
                         <td><span class="{{ $t->direction === 'buy' ? 'chip-blue' : 'chip-down' }} uppercase">{{ $t->direction }}</span></td>
                         <td class="num text-right text-xs">{{ rtrim(rtrim(number_format($t->quantity, 2), '0'), '.') }}@if ($t->lots())<br><span class="t-muted">{{ $t->lots() }} lot{{ $t->lots() == 1 ? '' : 's' }}</span>@endif</td>

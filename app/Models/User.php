@@ -47,6 +47,11 @@ class User extends Authenticatable
         return $this->hasMany(JournalTrade::class);
     }
 
+    public function brokerConnections(): HasMany
+    {
+        return $this->hasMany(BrokerConnection::class);
+    }
+
     public function strategies(): HasMany
     {
         return $this->hasMany(Strategy::class);

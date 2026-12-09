@@ -32,7 +32,9 @@
             @else
                 <a href="{{ route('dashboard') }}" class="nav-link {{ request()->routeIs('dashboard') ? 'active' : '' }}"><x-icon name="chart"/> Dashboard</a>
                 <a href="{{ route('journal.index') }}" class="nav-link {{ request()->routeIs('journal.index') ? 'active' : '' }}"><x-icon name="book"/> Trade journal</a>
+                <a href="{{ route('journal.calendar') }}" class="nav-link {{ request()->routeIs('journal.calendar') ? 'active' : '' }}"><x-icon name="calendar"/> P&amp;L calendar</a>
                 <a href="{{ route('journal.reports') }}" class="nav-link {{ request()->routeIs('journal.reports') ? 'active' : '' }}"><x-icon name="trend"/> Performance</a>
+                <a href="{{ route('journal.brokers') }}" class="nav-link {{ request()->routeIs('journal.brokers*') ? 'active' : '' }}"><x-icon name="link"/> Broker import</a>
                 <a href="{{ route('tools') }}" class="nav-link {{ request()->routeIs('tools') ? 'active' : '' }}"><x-icon name="tools"/> Trading tools</a>
                 <a href="{{ route('profile.edit') }}" class="nav-link {{ request()->routeIs('profile.*') ? 'active' : '' }}"><x-icon name="user"/> My profile</a>
                 @if ($u->is_admin)
