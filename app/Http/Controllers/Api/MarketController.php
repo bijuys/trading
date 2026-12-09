@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Commentary;
 use App\Services\Market\MarketDataService;
+use App\Services\CommentaryService;
 use App\Services\NewsService;
+use function Illuminate\Support\defer;
 use Illuminate\Http\Request;
 use Throwable;
 
@@ -23,6 +25,11 @@ class MarketController extends Controller
         return $this->safe(fn () => $this->market->technicals((int) $request->query('tf', 5)));
     }
 
+    public function minis()
+    {
+        return $this->safe(fn () => $this->market->minis());
+    }
+
     public function options()
     {
         return $this->safe(fn () => $this->market->options() ?? ['unavailable' => true]);
@@ -38,9 +45,16 @@ class MarketController extends Controller
         return $this->safe(fn () => ['items' => $news->latest()]);
     }
 
-    public function commentary()
+    public function commentary(CommentaryService $service)
     {
+        // Write the latest candle's commentary after this response is sent, if the scheduler hasn't.
+        defer(fn () => $service->ensureFresh());
+
+        $expected = CommentaryService::lastClosedCandleStart();
+
         return response()->json([
+            'market' => MarketDataService::marketStatus(),
+            'next_at' => $expected ? $expected->copy()->addMinutes(10)->format('H:i') : null,
             'items' => Commentary::latest('candle_time')->limit(24)->get()->map(fn ($c) => [
                 'id' => $c->id,
                 'time' => $c->candle_time->format('H:i'),

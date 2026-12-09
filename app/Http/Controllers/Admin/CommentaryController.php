@@ -13,8 +13,13 @@ class CommentaryController extends Controller
 {
     public function index()
     {
+        $beat = Cache::get('tw.scheduler.heartbeat');
+
         return view('admin.commentary.index', [
             'items' => Commentary::latest('candle_time')->paginate(30),
+            'schedulerOk' => $beat && now()->diffInMinutes($beat, true) <= 3,
+            'heartbeat' => $beat,
+            'lastError' => Cache::get('tw.commentary.last_error'),
         ]);
     }
 

@@ -3,6 +3,7 @@
 namespace App\Services\Market;
 
 use App\Models\Heavyweight;
+use App\Models\OiSnapshot;
 use App\Services\TwConfig;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -264,6 +265,69 @@ class MarketDataService
         ];
     }
 
+    /**
+     * Small intraday line charts: Bank Nifty, Sensex and the first 5 heavyweights.
+     * Latest session's 5-minute closes, cached 60s.
+     */
+    public function minis(): array
+    {
+        return Cache::remember('tw.minis', 60, function () {
+            $items = [
+                'banknifty' => ['label' => 'BANK NIFTY', 'fyers' => TwConfig::get('symbols.banknifty'), 'yahoo' => '^NSEBANK'],
+                'sensex' => ['label' => 'SENSEX', 'fyers' => TwConfig::get('symbols.sensex'), 'yahoo' => '^BSESN'],
+            ];
+            foreach (Heavyweight::where('is_active', true)->orderBy('sort')->orderByDesc('weight')->limit(5)->get() as $h) {
+                $items['stk_'.$h->symbol] = ['label' => $h->symbol, 'name' => $h->name, 'fyers' => 'NSE:'.$h->symbol.'-EQ', 'yahoo' => $h->symbol.'.NS'];
+            }
+
+            $data = [];
+            $source = 'free';
+            if ($this->fyers->isConnected()) {
+                try {
+                    $q = $this->fyers->quotes(array_column($items, 'fyers'));
+                    $from = now('Asia/Kolkata')->subDays(6);
+                    foreach ($items as $k => $it) {
+                        $quote = $q[$it['fyers']] ?? null;
+                        $candles = $this->fyers->history($it['fyers'], '5', $from, now('Asia/Kolkata'));
+                        if (! $quote || ! $candles) {
+                            continue;
+                        }
+                        // keep only the latest trading session
+                        $lastDay = gmdate('Y-m-d', end($candles)[0] + 19800);
+                        $points = array_values(array_map(fn ($c) => [(int) $c[0], round((float) $c[4], 2)],
+                            array_filter($candles, fn ($c) => gmdate('Y-m-d', $c[0] + 19800) === $lastDay)));
+                        $data[$k] = ['lp' => $quote['lp'], 'prev_close' => $quote['prev_close'], 'points' => $points];
+                    }
+                    $source = 'fyers';
+                } catch (Throwable) {
+                    $data = [];
+                }
+            }
+            $missing = array_diff_key($items, $data);
+            if ($missing) {
+                $data += $this->yahoo->intradayMany(array_map(fn ($it) => $it['yahoo'], $missing));
+            }
+
+            $out = [];
+            foreach ($items as $k => $it) {
+                $d = $data[$k] ?? null;
+                $prev = $d['prev_close'] ?? 0;
+                $out[] = [
+                    'key' => $k,
+                    'label' => $it['label'],
+                    'name' => $it['name'] ?? null,
+                    'lp' => $d['lp'] ?? null,
+                    'chp' => ($d && $prev > 0) ? round(($d['lp'] - $prev) / $prev * 100, 2) : null,
+                    'prev_close' => $prev ?: null,
+                    // IST-shifted epoch seconds for display
+                    'points' => $d ? array_map(fn ($p) => [$p[0] + 19800, $p[1]], $d['points']) : [],
+                ];
+            }
+
+            return ['source' => $source, 'items' => $out];
+        });
+    }
+
     /** Option-chain analytics (PCR, max pain, OI levels). Cached 60s. */
     public function options(): ?array
     {
@@ -277,9 +341,68 @@ class MarketDataService
                 }
             }
             $chain ??= $this->nse->niftyOptionChain();
+            if (! $chain || ! $chain['rows']) {
+                return null;
+            }
+            $a = OptionChainAnalyzer::analyze($chain);
+            $this->recordOiSnapshot($a);
 
-            return $chain && $chain['rows'] ? OptionChainAnalyzer::analyze($chain) : null;
+            return $a + ['hour' => $this->oiChangeOverLastHour($a)];
         });
+    }
+
+    /** Store a total-OI reading during market hours (at most one every 2 minutes). */
+    private function recordOiSnapshot(array $a): void
+    {
+        if (self::marketStatus()['state'] !== 'open' || ! $a['total_ce_oi'] || ! $a['total_pe_oi']) {
+            return;
+        }
+        $last = OiSnapshot::latest('taken_at')->value('taken_at');
+        if ($last && now()->diffInSeconds($last, true) < 110) {
+            return;
+        }
+        OiSnapshot::create([
+            'taken_at' => now(),
+            'expiry' => $a['expiry'],
+            'spot' => $a['spot'] ?: null,
+            'total_ce_oi' => (int) $a['total_ce_oi'],
+            'total_pe_oi' => (int) $a['total_pe_oi'],
+            'ce_oi_change' => (int) $a['total_ce_oich'],
+            'pe_oi_change' => (int) $a['total_pe_oich'],
+            'pcr' => $a['pcr'],
+            'source' => $a['source'],
+        ]);
+    }
+
+    /**
+     * Change in total call / put OI versus the reading ~60 minutes ago (same expiry, same day).
+     * Early in the session it falls back to the first reading of the day and says so.
+     */
+    private function oiChangeOverLastHour(array $a): ?array
+    {
+        $today = OiSnapshot::where('taken_at', '>=', today())->where('expiry', $a['expiry']);
+        $base = (clone $today)->where('taken_at', '<=', now()->subMinutes(60))->latest('taken_at')->first();
+        $partial = false;
+        if (! $base || now()->diffInMinutes($base->taken_at, true) > 75) {
+            $base = (clone $today)->oldest('taken_at')->first();
+            $partial = true;
+        }
+        if (! $base || now()->diffInMinutes($base->taken_at, true) < 10) {
+            return null; // not enough history yet
+        }
+        $ce = (int) $a['total_ce_oi'] - $base->total_ce_oi;
+        $pe = (int) $a['total_pe_oi'] - $base->total_pe_oi;
+
+        return [
+            'since' => $base->taken_at->timezone('Asia/Kolkata')->format('H:i'),
+            'minutes' => (int) round(now()->diffInMinutes($base->taken_at, true)),
+            'partial' => $partial,
+            'ce_change' => $ce,
+            'pe_change' => $pe,
+            'pcr_change' => $ce != 0 ? round($pe / $ce, 2) : null,
+            'pcr_then' => $base->pcr,
+            'spot_then' => $base->spot,
+        ];
     }
 
     /**

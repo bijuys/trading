@@ -27,6 +27,7 @@ return [
         'nifty' => env('SYMBOL_NIFTY', 'NSE:NIFTY50-INDEX'),
         'banknifty' => env('SYMBOL_BANKNIFTY', 'NSE:NIFTYBANK-INDEX'),
         'vix' => env('SYMBOL_VIX', 'NSE:INDIAVIX-INDEX'),
+        'sensex' => env('SYMBOL_SENSEX', 'BSE:SENSEX-INDEX'),
         // Leave empty to auto-pick the current monthly contract (e.g. NSE:NIFTY26DECFUT)
         'nifty_fut' => env('SYMBOL_NIFTY_FUT', ''),
     ],

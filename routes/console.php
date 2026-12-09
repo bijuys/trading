@@ -2,6 +2,7 @@
 
 use App\Models\ActivityLog;
 use App\Models\ChatMessage;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schedule;
 
 /*
@@ -22,8 +23,18 @@ Schedule::command('tradingwise:commentary')
 // Drop expired futures/options from the cached instrument list (before the market opens)
 Schedule::command('tradingwise:instruments-prune')->dailyAt('06:05')->timezone('Asia/Kolkata');
 
+// Sample total option OI every 3 minutes for the "last 1 hour" change
+Schedule::call(function () {
+    Cache::forget('tw.options');
+    app(\App\Services\Market\MarketDataService::class)->options();
+})->everyThreeMinutes()->weekdays()->between('09:15', '15:31')->timezone('Asia/Kolkata')->name('oi-snapshot')->withoutOverlapping(2);
+
+// Heartbeat so the admin panel can tell whether the scheduler is running
+Schedule::call(fn () => Cache::forever('tw.scheduler.heartbeat', now()->toIso8601String()))->everyMinute()->name('heartbeat');
+
 // Housekeeping
 Schedule::call(function () {
     ChatMessage::where('created_at', '<', now()->subDays(30))->delete();
     ActivityLog::where('created_at', '<', now()->subDays(90))->delete();
+    \App\Models\OiSnapshot::where('taken_at', '<', now()->subDays(10))->delete();
 })->daily();

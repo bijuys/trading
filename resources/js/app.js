@@ -70,7 +70,7 @@ Alpine.data('theme', () => ({
 
 // ---------------------------------------------------------------- dashboard data
 Alpine.data('dashboard', (cfg) => ({
-    snap: null, opt: null, tech: null, news: [], fii: null, comments: [],
+    snap: null, opt: null, tech: null, news: [], fii: null, comments: [], commentaryState: null, minis: null,
     err: { snap: null, opt: null, news: null, fii: null },
     newsTab: 'all', flash: {}, prev: {},
     ...window.tw,
@@ -81,6 +81,7 @@ Alpine.data('dashboard', (cfg) => ({
         every(300_000, () => this.loadNews());
         every(1_800_000, () => this.loadFii());
         every(30_000, () => this.loadCommentary());
+        every(60_000, () => this.loadMinis());
         window.addEventListener('tw-tech', (e) => { this.tech = e.detail; });
     },
 
@@ -112,7 +113,36 @@ Alpine.data('dashboard', (cfg) => ({
         try { this.fii = (await api(cfg.urls.fii))?.rows || null; this.err.fii = this.fii ? null : 'NSE did not respond. Will retry.'; } catch (e) { this.err.fii = e.message; }
     },
     async loadCommentary() {
-        try { this.comments = (await api(cfg.urls.commentary))?.items || []; } catch (e) { /* keep last */ }
+        try { const r = await api(cfg.urls.commentary); this.comments = r?.items || []; this.commentaryState = r; } catch (e) { /* keep last */ }
+    },
+    async loadMinis() {
+        try { this.minis = await api(cfg.urls.minis); } catch (e) { /* keep last */ }
+    },
+
+    // ----- mini line charts (SVG). Geometry in a 160×56 box; prev close drawn dashed.
+    spark(m, w = 160, h = 56) {
+        const pts = m.points || []; if (pts.length < 2) return null;
+        const vals = pts.map((p) => p[1]);
+        let lo = Math.min(...vals), hi = Math.max(...vals);
+        if (m.prev_close) { lo = Math.min(lo, m.prev_close); hi = Math.max(hi, m.prev_close); }
+        const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+        const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
+        // full session width (09:15–15:30) so a morning chart doesn't look stretched
+        const dayStart = t0 - (t0 % 86400) + 9 * 3600 + 15 * 60, dayEnd = dayStart + 375 * 60;
+        const x0 = Math.min(t0, dayStart), x1 = Math.max(t1, dayEnd);
+        const X = (t) => ((t - x0) / (x1 - x0)) * w, Y = (v) => h - ((v - lo) / (hi - lo)) * h;
+        const xy = pts.map((p) => [X(p[0]), Y(p[1])]);
+        const line = 'M' + xy.map((q) => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' L');
+        const area = line + ` L${xy[xy.length - 1][0].toFixed(1)},${h} L${xy[0][0].toFixed(1)},${h} Z`;
+        return { line, area, xy, prevY: m.prev_close ? Y(m.prev_close) : null, up: (m.chp ?? 0) >= 0, w, h };
+    },
+    sparkHover(e, m, g) {
+        const box = e.currentTarget.getBoundingClientRect();
+        const x = ((e.clientX - box.left) / box.width) * g.w;
+        let best = 0; g.xy.forEach((q, i) => { if (Math.abs(q[0] - x) < Math.abs(g.xy[best][0] - x)) best = i; });
+        const p = m.points[best];
+        const t = new Date(p[0] * 1000).toISOString().slice(11, 16);
+        return { i: best, x: g.xy[best][0], y: g.xy[best][1], text: `${t}  ${fmt(p[1])}` };
     },
 
     q(key) { return this.snap?.indices?.[key] || null; },
@@ -122,6 +152,17 @@ Alpine.data('dashboard', (cfg) => ({
         const v = this.q('vix')?.lp; if (!v) return null;
         return v < 12 ? 'Calm — option premiums cheap' : v < 16 ? 'Normal volatility' : v < 20 ? 'Elevated — wider swings' : 'High fear — size down';
     },
+    // Plain-English read of call vs put OI change (writers' positioning)
+    oiRead(ce, pe) {
+        if (ce == null || pe == null) return { text: '', tone: 'neutral' };
+        if (ce < 0 && pe > 0) return { text: 'Call unwinding + put writing — bullish', tone: 'bullish' };
+        if (pe < 0 && ce > 0) return { text: 'Put unwinding + call writing — bearish', tone: 'bearish' };
+        if (ce < 0 && pe < 0) return { text: 'Both sides unwinding — expect a bigger move', tone: 'neutral' };
+        if (pe > ce * 1.2) return { text: 'Put writers more active — support building (bullish tilt)', tone: 'bullish' };
+        if (ce > pe * 1.2) return { text: 'Call writers more active — resistance building (bearish tilt)', tone: 'bearish' };
+        return { text: 'Calls and puts adding evenly — range-bound', tone: 'neutral' };
+    },
+    oiBar(ce, pe) { const t = Math.abs(ce || 0) + Math.abs(pe || 0); return t ? Math.round(Math.abs(pe || 0) / t * 100) : 50; },
     oiMax() { return Math.max(1, ...(this.opt?.strikes || []).flatMap((r) => [r.ce_oi, r.pe_oi])); },
     fiiNet(cat) { const r = (this.fii || []).find((x) => x.category.toUpperCase().startsWith(cat)); return r ? r.net : null; },
     fiiRow(cat) { return (this.fii || []).find((x) => x.category.toUpperCase().startsWith(cat)) || null; },

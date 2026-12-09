@@ -28,6 +28,7 @@ class SettingController extends Controller
                 'symbols.nifty' => TwConfig::get('symbols.nifty'),
                 'symbols.banknifty' => TwConfig::get('symbols.banknifty'),
                 'symbols.vix' => TwConfig::get('symbols.vix'),
+                'symbols.sensex' => TwConfig::get('symbols.sensex'),
                 'symbols.nifty_fut' => TwConfig::get('symbols.nifty_fut'),
                 'fyers.app_id' => TwConfig::get('fyers.app_id'),
                 'fyers.redirect_uri' => $fyers->redirectUri(),
@@ -66,6 +67,7 @@ class SettingController extends Controller
                 'symbols_nifty' => ['required', 'string', 'max:60'],
                 'symbols_banknifty' => ['required', 'string', 'max:60'],
                 'symbols_vix' => ['required', 'string', 'max:60'],
+                'symbols_sensex' => ['required', 'string', 'max:60'],
                 'symbols_nifty_fut' => ['nullable', 'string', 'max:60'],
                 'site_disclaimer' => ['nullable', 'string', 'max:2000'],
             ]);

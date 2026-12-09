@@ -9,6 +9,7 @@
             news: '{{ route('api.market.news') }}',
             fii: '{{ route('api.market.fiidii') }}',
             commentary: '{{ route('api.market.commentary') }}',
+            minis: '{{ route('api.market.minis') }}',
         }
     })" class="space-y-6">
 
@@ -74,6 +75,40 @@
                 <template x-if="!snap?.macro?.{{ $k }}"><div class="mt-3 space-y-2"><div class="skeleton h-6 w-24"></div><div class="skeleton h-3 w-14"></div></div></template>
             </div>
         @endforeach
+    </section>
+
+    {{-- ============ Mini line charts: Bank Nifty, Sensex, top-5 heavyweights ============ --}}
+    <section aria-label="Mini charts" class="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-1 scroll-thin xl:grid xl:grid-cols-7 xl:overflow-visible">
+        <template x-for="m in (minis?.items || Array.from({length: 7}, (_, i) => ({ key: 'sk' + i })))" :key="m.key">
+            <div class="card min-w-[168px] snap-start p-3 xl:min-w-0" x-data="{ hov: null }">
+                <div class="flex items-start justify-between gap-1">
+                    <div class="min-w-0">
+                        <p class="truncate text-[11px] font-bold uppercase tracking-wider t-muted" :title="m.name || m.label" x-text="m.label || ''"></p>
+                        <p class="num text-base font-bold leading-tight" x-text="m.lp != null ? fmt(m.lp) : ''"></p>
+                    </div>
+                    <span x-show="m.chp != null" :class="chip(m.chp)" x-text="pct(m.chp)"></span>
+                </div>
+                <template x-if="spark(m)">
+                    <div class="relative mt-1">
+                        <svg viewBox="0 0 160 56" preserveAspectRatio="none" class="h-14 w-full overflow-visible" role="img"
+                             :aria-label="m.label + ' intraday line chart, last ' + fmt(m.lp) + ', ' + pct(m.chp)"
+                             @mousemove="hov = sparkHover($event, m, spark(m))" @mouseleave="hov = null">
+                            <line x-show="spark(m).prevY !== null" x1="0" x2="160" :y1="spark(m).prevY ?? 0" :y2="spark(m).prevY ?? 0" stroke="currentColor" class="text-slate-300 dark:text-slate-600" stroke-width="1" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
+                            <path :d="spark(m).area" :class="spark(m).up ? 'fill-blue-600/10 dark:fill-blue-500/15' : 'fill-red-600/10 dark:fill-red-500/15'"/>
+                            <path :d="spark(m).line" fill="none" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"
+                                  :class="spark(m).up ? 'stroke-blue-600 dark:stroke-blue-500' : 'stroke-red-600 dark:stroke-red-500'"/>
+                            <line x-show="hov" :x1="hov?.x ?? 0" :x2="hov?.x ?? 0" y1="0" y2="56" stroke="currentColor" class="text-slate-400" stroke-width="1" vector-effect="non-scaling-stroke"/>
+                        </svg>
+                        <span x-show="hov" class="pointer-events-none absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white dark:border-ink-800"
+                              :class="spark(m).up ? 'bg-blue-600' : 'bg-red-600'" :style="hov && `left:${hov.x / 160 * 100}%;top:${hov.y / 56 * 100}%`"></span>
+                        <p class="num mt-0.5 h-4 text-[10px] t-muted" x-text="hov ? hov.text : (m.prev_close ? 'Prev close ' + fmt(m.prev_close) : '')"></p>
+                    </div>
+                </template>
+                <template x-if="!spark(m)">
+                    <div class="mt-2 space-y-1.5"><div class="skeleton h-12 w-full"></div><div class="skeleton h-2.5 w-20"></div></div>
+                </template>
+            </div>
+        </template>
     </section>
 
     {{-- ============ Quick signal strip ============ --}}
@@ -204,10 +239,56 @@
                             <p class="mt-2" x-text="comments[0].body"></p>
                         </div>
                     </template>
-                    <p x-show="!comments.length" class="t-muted">Commentary starts with the first 5-minute candle after 09:15 IST on trading days.</p>
+                    <p x-show="!comments.length" class="t-muted" x-text="commentaryState?.market?.state === 'open' ? 'Writing the commentary for the latest 5-minute candle — it appears here within a minute.' : 'No commentary yet. It is written after every 5-minute candle closes, 09:20–15:30 IST on trading days.'"></p>
                 </div>
             </div>
         </div>
+    </section>
+
+    {{-- ============ Total OI change: today and last hour ============ --}}
+    <section class="card">
+        <div class="card-h">
+            <h2 class="card-t">Open interest change — Nifty options</h2>
+            <span class="text-[11px] t-muted" x-text="opt ? 'Expiry ' + (opt.expiry || '—') + ' · all strikes' : ''"></span>
+        </div>
+        <div class="grid divide-y divide-slate-100 dark:divide-white/5 md:grid-cols-2 md:divide-x md:divide-y-0">
+            <template x-for="p in [
+                { key: 'day', title: 'Today', sub: 'vs previous day close', ce: opt?.total_ce_oich, pe: opt?.total_pe_oich, ready: !!opt },
+                { key: 'hour', title: 'Last 1 hour', sub: opt?.hour ? (opt.hour.partial ? 'since ' + opt.hour.since + ' (' + opt.hour.minutes + ' min — full hour not recorded yet)' : 'since ' + opt.hour.since) : '', ce: opt?.hour?.ce_change, pe: opt?.hour?.pe_change, ready: !!opt?.hour },
+            ]" :key="p.key">
+                <div class="p-4">
+                    <div class="flex items-baseline justify-between gap-2">
+                        <p class="text-sm font-semibold" x-text="p.title"></p>
+                        <p class="text-[11px] t-muted" x-text="p.sub"></p>
+                    </div>
+                    <template x-if="p.ready">
+                        <div>
+                            <div class="mt-3 grid grid-cols-2 gap-3">
+                                <div class="rounded-xl bg-red-50 p-3 dark:bg-red-500/10">
+                                    <p class="text-[11px] font-semibold uppercase tracking-wider t-muted">Call OI change</p>
+                                    <p class="num mt-1 text-2xl font-bold" x-text="(p.ce > 0 ? '+' : '') + compact(p.ce)"></p>
+                                </div>
+                                <div class="rounded-xl bg-brand-50 p-3 dark:bg-brand-500/10">
+                                    <p class="text-[11px] font-semibold uppercase tracking-wider t-muted">Put OI change</p>
+                                    <p class="num mt-1 text-2xl font-bold" x-text="(p.pe > 0 ? '+' : '') + compact(p.pe)"></p>
+                                </div>
+                            </div>
+                            <div class="mt-3">
+                                <div class="flex h-2 overflow-hidden rounded-full bg-red-500" :title="'Share of total OI change: puts ' + oiBar(p.ce, p.pe) + '%, calls ' + (100 - oiBar(p.ce, p.pe)) + '%'">
+                                    <div class="h-2 bg-brand-600" :style="`width:${oiBar(p.ce, p.pe)}%`"></div>
+                                </div>
+                                <div class="mt-1 flex justify-between text-[10px] t-muted"><span x-text="'Puts ' + oiBar(p.ce, p.pe) + '%'"></span><span x-text="'Calls ' + (100 - oiBar(p.ce, p.pe)) + '%'"></span></div>
+                            </div>
+                            <p class="mt-2 text-xs font-semibold" :class="oiRead(p.ce, p.pe).tone === 'bullish' ? 't-up' : oiRead(p.ce, p.pe).tone === 'bearish' ? 't-down' : 't-muted'" x-text="oiRead(p.ce, p.pe).text"></p>
+                        </div>
+                    </template>
+                    <template x-if="!p.ready">
+                        <p class="mt-3 text-sm t-muted" x-text="p.key === 'day' ? (err.opt || 'Loading option chain…') : 'Collecting readings — the 1-hour change appears about 10 minutes after the market opens and fills to a full hour by 10:15.'"></p>
+                    </template>
+                </div>
+            </template>
+        </div>
+        <p class="border-t border-slate-100 px-4 py-2 text-[11px] t-muted dark:border-white/5">OI is in quantity (contracts × lot size). Rising put OI usually means put writers expect support; rising call OI means call writers expect a ceiling.</p>
     </section>
 
     {{-- ============ Options & OI ============ --}}
@@ -386,7 +467,7 @@
                         <p class="mt-1 leading-relaxed text-slate-700 dark:text-slate-300" x-text="c.body"></p>
                     </li>
                 </template>
-                <li x-show="!comments.length" class="p-6 text-center text-sm t-muted">No commentary yet today.</li>
+                <li x-show="!comments.length" class="p-6 text-center text-sm t-muted" x-text="commentaryState?.market?.state === 'open' ? 'Writing the first commentary — check back in a minute.' : 'No commentary yet.'"></li>
             </ol>
         </div>
 

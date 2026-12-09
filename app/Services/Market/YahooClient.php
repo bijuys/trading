@@ -85,6 +85,44 @@ class YahooClient
         return $out;
     }
 
+    /**
+     * Latest session's intraday closes for several symbols at once (parallel requests).
+     *
+     * @param  array<string,string>  $symbols  key => Yahoo symbol
+     * @return array<string,array{lp:float,prev_close:float,points:array<int,array{0:int,1:float}>}>
+     */
+    public function intradayMany(array $symbols, string $interval = '5m'): array
+    {
+        $responses = Http::pool(fn ($pool) => collect($symbols)->map(
+            fn ($s, $k) => $pool->as((string) $k)->timeout(TwConfig::int('http_timeout', 8))
+                ->withHeaders(['User-Agent' => 'Mozilla/5.0 Tradingwise'])
+                ->get(self::BASE.rawurlencode($s), ['range' => '1d', 'interval' => $interval])
+        )->values()->all());
+
+        $out = [];
+        foreach ($symbols as $k => $s) {
+            $res = $responses[(string) $k] ?? null;
+            if (! $res instanceof \Illuminate\Http\Client\Response || ! $res->successful()) {
+                continue;
+            }
+            $r = $res->json('chart.result.0');
+            $closes = $r['indicators']['quote'][0]['close'] ?? [];
+            $points = [];
+            foreach ($r['timestamp'] ?? [] as $i => $t) {
+                if (($closes[$i] ?? null) !== null) {
+                    $points[] = [(int) $t, round((float) $closes[$i], 2)];
+                }
+            }
+            $lp = (float) ($r['meta']['regularMarketPrice'] ?? (end($points)[1] ?? 0));
+            if ($lp <= 0 || ! $points) {
+                continue;
+            }
+            $out[$k] = ['lp' => $lp, 'prev_close' => (float) ($r['meta']['chartPreviousClose'] ?? $r['meta']['previousClose'] ?? 0), 'points' => $points];
+        }
+
+        return $out;
+    }
+
     /** Candles in Fyers format: [[epoch, o, h, l, c, v], ...] */
     public function candles(string $symbol, string $range = '5d', string $interval = '5m'): array
     {

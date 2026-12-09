@@ -155,6 +155,7 @@
             <div><label class="label">Nifty symbol (Fyers)</label><input name="symbols_nifty" value="{{ $v['symbols.nifty'] }}" class="input"></div>
             <div><label class="label">Bank Nifty symbol</label><input name="symbols_banknifty" value="{{ $v['symbols.banknifty'] }}" class="input"></div>
             <div><label class="label">India VIX symbol</label><input name="symbols_vix" value="{{ $v['symbols.vix'] }}" class="input"></div>
+            <div><label class="label">Sensex symbol</label><input name="symbols_sensex" value="{{ $v['symbols.sensex'] }}" class="input"></div>
             <div class="sm:col-span-3"><label class="label">Nifty futures symbol override (blank = auto: {{ $currentFuture }})</label><input name="symbols_nifty_fut" value="{{ $v['symbols.nifty_fut'] }}" placeholder="NSE:NIFTY26DECFUT" class="input"></div>
             <div class="sm:col-span-3"><label class="label">Footer disclaimer</label><textarea name="site_disclaimer" rows="3" class="input" placeholder="Leave blank for the default disclaimer">{{ $v['site.disclaimer'] }}</textarea></div>
             <label class="flex items-center gap-2 text-sm sm:col-span-3">

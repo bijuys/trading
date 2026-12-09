@@ -6,6 +6,7 @@ use App\Models\Commentary;
 use App\Services\Ai\AiClient;
 use App\Services\Market\MarketDataService;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -59,6 +60,62 @@ class CommentaryService
         return implode("\n", $lines);
     }
 
+    /** Start time (IST) of the most recent 5-minute candle that has fully closed today, or null outside the session. */
+    public static function lastClosedCandleStart(?Carbon $now = null): ?Carbon
+    {
+        $now = ($now ?? now('Asia/Kolkata'))->copy()->setTimezone('Asia/Kolkata');
+        if ($now->isWeekend()) {
+            return null;
+        }
+        $first = $now->copy()->setTime(9, 15);          // first candle 09:15-09:20
+        $last = $now->copy()->setTime(15, 25);          // last candle 15:25-15:30
+        $start = $now->copy()->subMinutes(5)->second(0);
+        $start->minute($start->minute - $start->minute % 5);
+        if ($start->lt($first)) {
+            return null;
+        }
+
+        return $start->gt($last) ? $last : $start;
+    }
+
+    /**
+     * Self-healing trigger used by the dashboard: if the latest closed candle has no commentary yet,
+     * write it now. Works even when the scheduler / cron isn't running. Safe to call often.
+     */
+    public function ensureFresh(): ?Commentary
+    {
+        $expected = self::lastClosedCandleStart();
+        if (! $expected || now('Asia/Kolkata')->gt($expected->copy()->setTime(15, 40))) {
+            return null;
+        }
+        $latest = Commentary::max('candle_time');
+        if ($latest && Carbon::parse($latest, 'Asia/Kolkata')->gte($expected)) {
+            return null;
+        }
+        // At most one attempt per candle per 45s, and only one request at a time
+        $tryKey = 'tw.commentary.try.'.$expected->format('Hi');
+        if (Cache::has($tryKey)) {
+            return null;
+        }
+        $lock = Cache::lock('tw.commentary.gen', 60);
+        if (! $lock->get()) {
+            return null;
+        }
+        try {
+            Cache::put($tryKey, true, 45);
+            Cache::forget('tw.tech.5'); // never write about a candle from data fetched before it closed
+
+            return $this->generate();
+        } catch (Throwable $e) {
+            Log::warning('Commentary self-heal failed: '.$e->getMessage());
+            Cache::put('tw.commentary.last_error', $e->getMessage(), 3600);
+
+            return null;
+        } finally {
+            $lock->release();
+        }
+    }
+
     /**
      * Generate commentary for the most recently *closed* 5-minute candle.
      * Returns null if it already exists or no data is available.
@@ -68,12 +125,15 @@ class CommentaryService
         $tech = $this->market->technicals(5);
         $candles = $tech['candles'] ?? [];
         if (count($candles) < 3) {
+            Cache::put('tw.commentary.last_error', 'No 5-minute candles available ('.($tech['error'] ?? 'data source returned nothing').').', 3600);
+
             return null;
         }
+        Cache::forget('tw.commentary.last_error');
 
         // Candle times are IST-shifted epochs. Drop the still-forming candle.
         $nowShifted = now()->getTimestamp() + 19800;
-        $closed = array_values(array_filter($candles, fn ($c) => $c['time'] + 300 <= $nowShifted + 5));
+        $closed = array_values(array_filter($candles, fn ($c) => $c['time'] + 300 <= $nowShifted));
         if (count($closed) < 3) {
             return null;
         }
