@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Announcement;
 use App\Models\Heavyweight;
 use App\Models\NewsSource;
+use App\Models\Quote;
 use App\Models\Strategy;
 use App\Models\TweetHandle;
 use Illuminate\Http\Request;
@@ -28,6 +29,16 @@ class ContentController extends Controller
                     'title' => ['label' => 'Title', 'type' => 'text', 'rules' => ['required', 'string', 'max:190']],
                     'body' => ['label' => 'Message', 'type' => 'textarea', 'rules' => ['required', 'string', 'max:2000']],
                     'level' => ['label' => 'Style', 'type' => 'select', 'options' => ['info' => 'Info (blue)', 'success' => 'Success (green)', 'warning' => 'Warning (amber)', 'danger' => 'Alert (red)'], 'rules' => ['required', Rule::in(['info', 'success', 'warning', 'danger'])]],
+                ],
+                'cache' => null,
+            ],
+            'quotes' => [
+                'model' => Quote::class, 'title' => 'Trading quotes', 'singular' => 'quote',
+                'help' => 'One random active quote is shown at the top of the Nifty Dashboard on every page load. Leave the author empty for proverbs or unknown sources.',
+                'order' => ['created_at', 'desc'],
+                'fields' => [
+                    'text' => ['label' => 'Quote', 'type' => 'textarea', 'rules' => ['required', 'string', 'max:400']],
+                    'author' => ['label' => 'Said by (optional)', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:120']],
                 ],
                 'cache' => null,
             ],

@@ -23,7 +23,7 @@
                 </a>
                 <a href="{{ route('admin.commentary.index') }}" class="nav-link {{ request()->routeIs('admin.commentary.*') ? 'active' : '' }}"><x-icon name="message"/> Commentary</a>
                 <p class="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Content</p>
-                @foreach (['announcements' => ['Announcements', 'megaphone'], 'news-sources' => ['News sources', 'news'], 'tweet-handles' => ['X handles', 'twitter'], 'heavyweights' => ['Heavyweights', 'chart'], 'strategies' => ['Journal strategies', 'book']] as $t => [$label, $icon])
+                @foreach (['announcements' => ['Announcements', 'megaphone'], 'news-sources' => ['News sources', 'news'], 'tweet-handles' => ['X handles', 'twitter'], 'heavyweights' => ['Heavyweights', 'chart'], 'strategies' => ['Journal strategies', 'book'], 'quotes' => ['Trading quotes', 'message']] as $t => [$label, $icon])
                     <a href="{{ route('admin.content.index', $t) }}" class="nav-link {{ request()->is('admin/content/'.$t) ? 'active' : '' }}"><x-icon :name="$icon"/> {{ $label }}</a>
                 @endforeach
                 <p class="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">System</p>
@@ -58,10 +58,11 @@
         {{-- Top bar --}}
         <header class="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-slate-200 bg-white/85 px-4 backdrop-blur dark:border-white/10 dark:bg-ink-900/85 sm:px-6">
             <button class="btn-ghost btn-sm lg:hidden" @click="nav=!nav" aria-label="Menu"><x-icon name="menu" class="h-5 w-5"/></button>
-            <div class="min-w-0">
+            <div class="shrink-0">
                 <h1 class="truncate text-base font-bold tracking-tight sm:text-lg">@yield('title', 'Dashboard')</h1>
             </div>
-            <div class="ml-auto flex items-center gap-2">
+            @yield('header_extra')
+            <div class="ml-auto flex shrink-0 items-center gap-2">
                 @php $ms = \App\Services\Market\MarketDataService::marketStatus(); @endphp
                 <span class="hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold sm:inline-flex {{ $ms['state'] === 'open' ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400' : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-slate-300' }}" title="{{ $ms['note'] }}">
                     <span class="h-2 w-2 rounded-full {{ $ms['state'] === 'open' ? 'animate-pulse bg-emerald-500' : 'bg-slate-400' }}"></span>{{ $ms['label'] }}

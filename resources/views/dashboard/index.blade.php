@@ -1,6 +1,23 @@
 @extends('layouts.app')
 @section('title', 'Nifty Dashboard')
+@section('header_extra')
+    {{-- Random trading quote + greeting, same line as the page title --}}
+    <div class="hidden min-w-0 flex-1 items-center gap-3 border-l border-slate-200 pl-4 dark:border-white/10 md:flex">
+        @if ($quote)
+            <p class="min-w-0 truncate text-sm italic text-slate-600 dark:text-slate-300" title="{{ $quote->text }}{{ $quote->author ? ' — '.$quote->author : '' }}">
+                <span class="font-serif text-lg not-italic leading-none text-brand-600 dark:text-brand-400">&ldquo;</span>{{ $quote->text }}<span class="font-serif text-lg not-italic leading-none text-brand-600 dark:text-brand-400">&rdquo;</span>
+                @if ($quote->author)<span class="not-italic text-slate-400"> — {{ $quote->author }}</span>@endif
+            </p>
+        @endif
+        <p class="hidden shrink-0 whitespace-nowrap text-sm font-semibold text-brand-700 dark:text-brand-300 lg:block">
+            Have a nice trading day, {{ \Illuminate\Support\Str::words(auth()->user()->name, 1, '') }}!
+        </p>
+    </div>
+@endsection
 @section('content')
+@if ($quote)
+        <p class="-mt-2 mb-4 text-xs italic t-muted md:hidden">&ldquo;{{ $quote->text }}&rdquo;@if ($quote->author) — {{ $quote->author }}@endif · <span class="not-italic font-semibold text-brand-700 dark:text-brand-300">Have a nice trading day!</span></p>
+@endif
 <div x-data="dashboard({
         refresh: {{ $refresh }},
         urls: {
