@@ -70,9 +70,10 @@ return [
     'brokers' => [
         'fyers_api_base' => env('FYERS_API_BASE', 'https://api-t1.fyers.in/api/v3'),
         'dhan_api_base' => env('DHAN_API_BASE', 'https://api.dhan.co/v2'),
-        // Sahi documents its paths but not its hosts; override here if Sahi tells you different ones.
+        // Sahi: token mint on the auth host, everything under /v1 on the API host (docs.sahi.com → Errors)
         'sahi_auth_base' => env('SAHI_AUTH_BASE', 'https://apis.sahi.com'),
-        'sahi_api_base' => env('SAHI_API_BASE', 'https://apis.sahi.com'),
+        'sahi_api_base' => env('SAHI_API_BASE', 'https://direct.sahi.com'),
+        'sahi_scrip_master' => env('SAHI_SCRIP_MASTER_URL', 'https://assets.sahi.com/external/instruments.csv'),
         'sync_days_back' => (int) env('BROKER_SYNC_DAYS', 7), // Dhan only: how far back "Sync" looks
     ],
 

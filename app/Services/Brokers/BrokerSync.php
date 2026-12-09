@@ -93,7 +93,7 @@ class BrokerSync
                 $inst = null;
                 try {
                     $inst = $this->instruments->resolve($f['hint']);
-                    if (! $inst && ! empty($f['fallback_hint'])) {
+                    if (! $inst && ! empty($f['fallback_hint'] ?? null)) {
                         $inst = $this->instruments->resolve($f['fallback_hint']);
                     }
                 } catch (Throwable $e) {

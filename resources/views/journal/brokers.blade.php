@@ -175,6 +175,6 @@
     @endforeach
     </div>
 
-    <p class="text-xs t-muted">Positions carried overnight: if you bought before you connected (or on a day that wasn't synced), today's sell shows up as a new short trade. Edit or delete it from the journal. Charges for Fyers and Sahi are estimates. Sahi's API hosts are not published in its docs; if syncing fails with a connection error, ask your admin to check <code>SAHI_AUTH_BASE</code> / <code>SAHI_API_BASE</code>.</p>
+    <p class="text-xs t-muted">Positions carried overnight: if you bought before you connected (or on a day that wasn't synced), today's sell shows up as a new short trade. Edit or delete it from the journal. Charges for Fyers and Sahi are estimates.</p>
 </div>
 @endsection
