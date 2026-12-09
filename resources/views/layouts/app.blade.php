@@ -23,7 +23,7 @@
                 </a>
                 <a href="{{ route('admin.commentary.index') }}" class="nav-link {{ request()->routeIs('admin.commentary.*') ? 'active' : '' }}"><x-icon name="message"/> Commentary</a>
                 <p class="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Content</p>
-                @foreach (['announcements' => ['Announcements', 'megaphone'], 'news-sources' => ['News sources', 'news'], 'tweet-handles' => ['X handles', 'twitter'], 'heavyweights' => ['Heavyweights', 'chart'], 'strategies' => ['Journal strategies', 'book'], 'quotes' => ['Trading quotes', 'message']] as $t => [$label, $icon])
+                @foreach (['announcements' => ['Announcements', 'megaphone'], 'news-sources' => ['News sources', 'news'], 'tweet-handles' => ['X handles', 'twitter'], 'heavyweights' => ['Heavyweights', 'chart'], 'nifty-50' => ['Nifty 50 members', 'chart'], 'strategies' => ['Journal strategies', 'book'], 'quotes' => ['Trading quotes', 'message']] as $t => [$label, $icon])
                     <a href="{{ route('admin.content.index', $t) }}" class="nav-link {{ request()->is('admin/content/'.$t) ? 'active' : '' }}"><x-icon :name="$icon"/> {{ $label }}</a>
                 @endforeach
                 <p class="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">System</p>
@@ -40,7 +40,7 @@
                 @endif
                 @if (request()->routeIs('dashboard'))
                     <p class="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Jump to</p>
-                    @foreach (['chart' => 'Live chart', 'options' => 'Options & OI', 'flow' => 'Order flow', 'commentary' => '5-min commentary', 'news' => 'News', 'fii' => 'FII / DII', 'voices' => 'Market voices'] as $id => $label)
+                    @foreach (['chart' => 'Live chart', 'breadth' => 'Breadth & sectors', 'options' => 'Options & OI', 'flow' => 'Order flow', 'commentary' => '5-min commentary', 'news' => 'News', 'fii' => 'FII / DII', 'voices' => 'Market voices'] as $id => $label)
                         <a href="#{{ $id }}" @click="nav=false" class="nav-link py-1.5 text-[13px]"><span class="ml-1 h-1.5 w-1.5 rounded-full bg-slate-300 dark:bg-slate-600"></span>{{ $label }}</a>
                     @endforeach
                 @endif

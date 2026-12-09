@@ -46,6 +46,7 @@ Route::middleware(['auth', 'approved'])->group(function () {
         Route::get('/technicals', [MarketController::class, 'technicals'])->name('technicals');
         Route::get('/options', [MarketController::class, 'options'])->name('options');
         Route::get('/minis', [MarketController::class, 'minis'])->name('minis');
+        Route::get('/breadth', [MarketController::class, 'breadth'])->name('breadth');
         Route::get('/fii-dii', [MarketController::class, 'fiiDii'])->name('fiidii');
         Route::get('/news', [MarketController::class, 'news'])->name('news');
         Route::get('/commentary', [MarketController::class, 'commentary'])->name('commentary');
@@ -102,6 +103,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::put('/commentary/{commentary}', [Admin\CommentaryController::class, 'update'])->name('commentary.update');
     Route::delete('/commentary/{commentary}', [Admin\CommentaryController::class, 'destroy'])->name('commentary.destroy');
 
+    Route::post('/content/nifty-50/sync', [Admin\ContentController::class, 'syncNifty50'])->name('content.nifty50.sync');
     Route::get('/content/{type}', [Admin\ContentController::class, 'index'])->name('content.index');
     Route::post('/content/{type}', [Admin\ContentController::class, 'store'])->name('content.store');
     Route::put('/content/{type}/{id}', [Admin\ContentController::class, 'update'])->name('content.update');

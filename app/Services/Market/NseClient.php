@@ -57,6 +57,41 @@ class NseClient
     }
 
     /**
+     * Official Nifty 50 list (company, industry, symbol) from NSE's public archive CSV.
+     *
+     * @return array<int,array{symbol:string,name:string,sector:string}>|null
+     */
+    public function nifty50List(): ?array
+    {
+        try {
+            $res = Http::timeout(20)->withHeaders(['User-Agent' => 'Mozilla/5.0 Tradingwise'])
+                ->get('https://nsearchives.nseindia.com/content/indices/ind_nifty50list.csv');
+        } catch (Throwable) {
+            return null;
+        }
+        if (! $res->successful()) {
+            return null;
+        }
+        $lines = preg_split('/\r\n|\n|\r/', trim($res->body()));
+        $header = array_map(fn ($h) => strtolower(trim($h)), str_getcsv(array_shift($lines), ',', '"', ''));
+        $iName = array_search('company name', $header, true);
+        $iInd = array_search('industry', $header, true);
+        $iSym = array_search('symbol', $header, true);
+        if ($iSym === false || $iInd === false) {
+            return null;
+        }
+        $out = [];
+        foreach ($lines as $line) {
+            $r = str_getcsv($line, ',', '"', '');
+            if (! empty($r[$iSym])) {
+                $out[] = ['symbol' => strtoupper(trim($r[$iSym])), 'name' => trim($r[$iName] ?? $r[$iSym]), 'sector' => trim($r[$iInd])];
+            }
+        }
+
+        return count($out) >= 40 ? $out : null;
+    }
+
+    /**
      * FII / DII provisional cash-market activity (₹ crore).
      *
      * @return array<int,array{category:string,date:string,buy:float,sell:float,net:float}>|null

@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Announcement;
 use App\Models\Heavyweight;
+use App\Models\IndexConstituent;
+use App\Services\Market\NseClient;
 use App\Models\NewsSource;
 use App\Models\Quote;
 use App\Models\Strategy;
@@ -76,6 +78,19 @@ class ContentController extends Controller
                 ],
                 'cache' => null,
             ],
+            'nifty-50' => [
+                'model' => IndexConstituent::class, 'title' => 'Nifty 50 members (breadth & heatmap)', 'singular' => 'stock',
+                'help' => 'Used for market breadth and the sector heatmap. "Sync from NSE" refreshes the list and sectors from NSE\'s official file after each index rebalance (weights you set are kept; new members get 1%). Weights are approximate — update them from NSE\'s monthly Nifty 50 factsheet.',
+                'order' => ['weight', 'desc'],
+                'actions' => [['label' => 'Sync from NSE', 'route' => 'admin.content.nifty50.sync']],
+                'fields' => [
+                    'symbol' => ['label' => 'NSE symbol', 'type' => 'text', 'rules' => ['required', 'string', 'max:30', 'regex:/^[A-Z0-9&\-]+$/']],
+                    'name' => ['label' => 'Company', 'type' => 'text', 'rules' => ['required', 'string', 'max:120']],
+                    'sector' => ['label' => 'Sector', 'type' => 'text', 'rules' => ['required', 'string', 'max:60']],
+                    'weight' => ['label' => 'Weight %', 'type' => 'number', 'step' => '0.01', 'rules' => ['required', 'numeric', 'min:0', 'max:100']],
+                ],
+                'cache' => 'tw.breadth',
+            ],
             'heavyweights' => [
                 'model' => Heavyweight::class, 'title' => 'Nifty heavyweights', 'singular' => 'stock',
                 'help' => 'Top-10 Nifty 50 constituents and their approximate index weight (%). Update weights from NSE\'s monthly factsheet. The dashboard shows the 10 active stocks with the lowest order number.',
@@ -143,6 +158,29 @@ class ContentController extends Controller
         $this->flush($cfg);
 
         return back()->with('status', ucfirst($cfg['singular']).' deleted.');
+    }
+
+    public function syncNifty50(NseClient $nse)
+    {
+        $list = $nse->nifty50List();
+        if (! $list) {
+            return back()->withErrors(['sync' => 'Could not download the Nifty 50 list from NSE right now. Try again later.']);
+        }
+        $symbols = array_column($list, 'symbol');
+        $added = 0;
+        foreach ($list as $row) {
+            $m = IndexConstituent::firstOrNew(['symbol' => $row['symbol']]);
+            $added += $m->exists ? 0 : 1;
+            $m->fill(['name' => $row['name'], 'sector' => $row['sector'], 'is_active' => true]);
+            if (! $m->exists) {
+                $m->weight = 1;
+            }
+            $m->save();
+        }
+        $removed = IndexConstituent::whereNotIn('symbol', $symbols)->update(['is_active' => false]);
+        \Illuminate\Support\Facades\Cache::forget('tw.breadth');
+
+        return back()->with('status', 'Synced '.count($list).' stocks from NSE · '.$added.' added · '.$removed.' no longer in the index (hidden).');
     }
 
     private function query(array $cfg)

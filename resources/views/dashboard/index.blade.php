@@ -27,6 +27,7 @@
             fii: '{{ route('api.market.fiidii') }}',
             commentary: '{{ route('api.market.commentary') }}',
             minis: '{{ route('api.market.minis') }}',
+            breadth: '{{ route('api.market.breadth') }}',
         }
     })" class="space-y-6">
 
@@ -50,10 +51,16 @@
 
     {{-- ============ Headline tickers ============ --}}
     <section class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        @php $tickerHelp = [
+            'nifty' => ['Nifty 50', 'The benchmark index of 50 large NSE companies — the underlying for Nifty options. Shows last price, change from yesterday\'s close and today\'s high / low.'],
+            'banknifty' => ['Bank Nifty', 'Index of the most liquid bank stocks. Banks are about a third of Nifty, so Bank Nifty often leads Nifty\'s direction.'],
+            'nifty_fut' => ['Nifty Futures & premium', 'Current-month Nifty futures price. Premium = futures − spot. A rising premium suggests long build-up / bullish positioning; a shrinking or negative premium suggests shorts or weakness.'],
+            'vix' => ['India VIX', 'The market\'s expected volatility for the next 30 days, from Nifty option prices. Low VIX (&lt;12) = cheap options, calm market. High VIX (&gt;20) = fear, wide swings — reduce position size.'],
+        ]; @endphp
         @foreach ([['nifty', 'NIFTY 50'], ['banknifty', 'BANK NIFTY'], ['nifty_fut', 'NIFTY FUT'], ['vix', 'INDIA VIX']] as [$k, $label])
             <div class="card p-4" :class="flash['{{ $k }}']">
                 <div class="flex items-center justify-between">
-                    <p class="text-[11px] font-semibold uppercase tracking-wider t-muted">{{ $label }}</p>
+                    <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">{{ $label }} <x-help :title="$tickerHelp[$k][0]" :align="$loop->index >= 2 ? 'right' : 'left'">{!! $tickerHelp[$k][1] !!}</x-help></p>
                     <span :class="chip(q('{{ $k }}')?.chp)" x-text="pct(q('{{ $k }}')?.chp)"></span>
                 </div>
                 <template x-if="q('{{ $k }}')">
@@ -79,7 +86,8 @@
         @foreach ([['crude', 'CRUDE OIL', '$'], ['usdinr', 'USD / INR', '₹']] as [$k, $label, $cur])
             <div class="card p-4">
                 <div class="flex items-center justify-between">
-                    <p class="text-[11px] font-semibold uppercase tracking-wider t-muted">{{ $label }}</p>
+                    <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">{{ $label }}
+                        <x-help :title="$label" align="right">{{ $k === 'crude' ? 'International crude oil (WTI futures, US$). India imports most of its oil, so rising crude raises inflation and import costs — usually negative for Nifty, especially paints, airlines and OMCs.' : 'Rupees per US dollar. A rising number = weaker rupee, which often comes with foreign (FII) selling; a stronger rupee usually supports Indian equities.' }}</x-help></p>
                     <span :class="chip(snap?.macro?.{{ $k }}?.chp)" x-text="pct(snap?.macro?.{{ $k }}?.chp)"></span>
                 </div>
                 <template x-if="snap?.macro?.{{ $k }}">
@@ -95,6 +103,8 @@
     </section>
 
     {{-- ============ Mini line charts: Bank Nifty, Sensex, top-5 heavyweights ============ --}}
+    <p class="-mb-3 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider t-muted">Today's moves — Bank Nifty, Sensex &amp; top heavyweights
+        <x-help title="Intraday line charts" align="left">Each box plots today's 5-minute closing prices. The dashed line is yesterday's close: a line above it (blue) means the stock / index is up on the day, below it (red) means down. Hover to read the time and price.</x-help></p>
     <section aria-label="Mini charts" class="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-1 scroll-thin xl:grid xl:grid-cols-7 xl:overflow-visible">
         <template x-for="m in (minis?.items || Array.from({length: 7}, (_, i) => ({ key: 'sk' + i })))" :key="m.key">
             <div class="card min-w-[168px] snap-start p-3 xl:min-w-0" x-data="{ hov: null }">
@@ -131,32 +141,32 @@
     {{-- ============ Quick signal strip ============ --}}
     <section class="card grid grid-cols-2 divide-slate-100 dark:divide-white/5 sm:grid-cols-3 lg:grid-cols-6 lg:divide-x">
         <div class="p-4">
-            <p class="text-[11px] font-semibold uppercase tracking-wider t-muted">PCR (OI)</p>
+            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">PCR (OI) <x-help title="Put–Call Ratio" align="left">Total put open interest ÷ total call open interest for the current expiry. Above 1.2 = more puts written (traders expect support, bullish tilt). Below 0.8 = more calls written (resistance, bearish tilt). Extreme readings can also signal a reversal.</x-help></p>
             <p class="num mt-1 text-xl font-bold" x-text="opt ? fmt(opt.pcr) : '—'"></p>
             <p class="text-[11px] font-semibold capitalize" :class="opt?.pcr_bias === 'bullish' ? 't-up' : opt?.pcr_bias === 'bearish' ? 't-down' : 't-muted'" x-text="opt?.pcr_bias || ''"></p>
         </div>
         <div class="p-4">
-            <p class="text-[11px] font-semibold uppercase tracking-wider t-muted">Max pain</p>
+            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">Max pain <x-help title="Max pain" align="left">The expiry price at which option buyers in total lose the most (and option writers pay the least). Prices are often pulled towards max pain near expiry, especially on expiry day.</x-help></p>
             <p class="num mt-1 text-xl font-bold" x-text="opt ? fmt(opt.max_pain, 0) : '—'"></p>
             <p class="text-[11px] t-muted" x-text="opt && q('nifty') ? signed(opt.max_pain - q('nifty').lp, 0) + ' from spot' : ''"></p>
         </div>
         <div class="p-4">
-            <p class="text-[11px] font-semibold uppercase tracking-wider t-muted">RSI 14 · <span x-text="(tech?.tf || 5) + 'm'"></span></p>
+            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">RSI 14 · <span x-text="(tech?.tf || 5) + 'm'"></span> <x-help title="RSI (14)" align="left">Relative Strength Index on the selected chart timeframe, 0–100. Above 70 = overbought, below 30 = oversold, above 55 = bullish momentum, below 45 = bearish momentum.</x-help></p>
             <p class="num mt-1 text-xl font-bold" x-text="tech ? fmt(tech.summary.rsi) : '—'"></p>
             <p class="text-[11px] font-semibold" :class="tech?.summary.rsi >= 55 ? 't-up' : tech?.summary.rsi <= 45 ? 't-down' : 't-muted'" x-text="tech?.summary.rsi_state || ''"></p>
         </div>
         <div class="p-4">
-            <p class="text-[11px] font-semibold uppercase tracking-wider t-muted">VWAP</p>
+            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">VWAP <x-help title="VWAP" align="left">Volume-weighted average price of the day. Intraday traders treat it as fair value: price above VWAP = buyers in control, below = sellers in control. Pullbacks to VWAP are popular entry points.</x-help></p>
             <p class="num mt-1 text-xl font-bold" x-text="tech ? fmt(tech.summary.vwap) : '—'"></p>
             <p class="text-[11px] font-semibold" :class="tech?.summary.above_vwap ? 't-up' : 't-down'" x-text="tech?.summary.vwap ? (tech.summary.above_vwap ? 'Price above VWAP' : 'Price below VWAP') : ''"></p>
         </div>
         <div class="p-4">
-            <p class="text-[11px] font-semibold uppercase tracking-wider t-muted">OI support / resist.</p>
+            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">OI support / resist. <x-help title="OI support & resistance" align="right">Strikes with the highest put OI (support — put writers defend it) and the highest call OI (resistance — call writers defend it). A break of these levels often brings fast moves as writers cover.</x-help></p>
             <p class="num mt-1 text-xl font-bold"><span class="text-brand-600 dark:text-brand-400" x-text="opt?.support?.[0]?.strike ?? '—'"></span> <span class="text-slate-300">/</span> <span class="text-red-600" x-text="opt?.resistance?.[0]?.strike ?? '—'"></span></p>
             <p class="text-[11px] t-muted">Highest put / call OI</p>
         </div>
         <div class="p-4">
-            <p class="text-[11px] font-semibold uppercase tracking-wider t-muted">Trend (EMA 20/50)</p>
+            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">Trend (EMA 20/50) <x-help title="Trend" align="right">Uptrend when price > EMA 20 > EMA 50, downtrend when price < EMA 20 < EMA 50, otherwise sideways. Also shows how many of the top-10 heavyweights are up vs down.</x-help></p>
             <p class="mt-1 text-xl font-bold capitalize" :class="tech?.summary.trend === 'uptrend' ? 't-up' : tech?.summary.trend === 'downtrend' ? 't-down' : ''" x-text="tech?.summary.trend || '—'"></p>
             <p class="text-[11px] t-muted">Heavyweights: <span class="font-semibold" x-text="snap ? snap.heavyweight_breadth.advancing + '↑ ' + snap.heavyweight_breadth.declining + '↓' : ''"></span></p>
         </div>
@@ -167,7 +177,7 @@
         <div class="card xl:col-span-2" x-data="liveChart({ url: '{{ route('api.market.technicals') }}', refresh: {{ $refresh }} })">
             <div class="card-h flex-wrap">
                 <div class="flex items-center gap-2">
-                    <h2 class="card-t">NIFTY 50 live chart</h2>
+                    <h2 class="card-t flex items-center gap-1.5">NIFTY 50 live chart <x-help title="Live chart" align="left">Nifty candles for the chosen timeframe. Toggle overlays below: EMAs (trend), VWAP (intraday fair value), automatic support (blue) / resistance (red) lines from recent swing points, trendlines joining recent swing lows / highs, the highest put / call OI strikes, max pain and pivots. The lower pane is RSI.</x-help></h2>
                     <span class="chip-flat" x-show="meta" x-text="meta?.source === 'fyers' ? 'Fyers · live' : 'Free · delayed'"></span>
                 </div>
                 <div class="flex flex-wrap items-center gap-1">
@@ -194,7 +204,7 @@
 
         <div class="space-y-6">
             <div class="card">
-                <div class="card-h"><h2 class="card-t">Technical snapshot</h2><span class="chip-blue" x-text="tech ? (tech.tf === 60 ? '1h' : tech.tf + 'm') : ''"></span></div>
+                <div class="card-h"><h2 class="card-t flex items-center gap-1.5">Technical snapshot <x-help title="Technical snapshot" align="left">Key levels for the chart timeframe. EMA = exponential moving average (9 fast, 20/50 trend), SMA 200 = long-term trend. ▲ means price is above that average (bullish), ▼ below (bearish).</x-help></h2><span class="chip-blue" x-text="tech ? (tech.tf === 60 ? '1h' : tech.tf + 'm') : ''"></span></div>
                 <div class="card-b">
                     <template x-if="tech">
                         <dl class="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
@@ -218,7 +228,7 @@
                 </div>
                 <template x-if="tech?.pivots">
                     <div class="border-t border-slate-100 px-4 py-3 dark:border-white/5">
-                        <p class="mb-2 text-[11px] font-semibold uppercase tracking-wider t-muted">Floor pivots &amp; CPR (prev. day)</p>
+                        <p class="mb-2 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">Floor pivots &amp; CPR (prev. day) <x-help title="Pivots & CPR" align="left">Classic floor pivots from yesterday's high, low and close. P is the central pivot; R1–R3 are resistances and S1–S3 supports. CPR (central pivot range) = BC to TC: a narrow CPR often precedes a trending day, a wide CPR a range day.</x-help></p>
                         <div class="grid grid-cols-7 gap-1 text-center text-[11px]">
                             <template x-for="k in ['S3','S2','S1','P','R1','R2','R3']" :key="k">
                                 <div class="rounded-lg py-1" :class="k.startsWith('S') ? 'bg-brand-50 dark:bg-brand-500/10' : k.startsWith('R') ? 'bg-red-50 dark:bg-red-500/10' : 'bg-slate-100 dark:bg-white/5'">
@@ -232,7 +242,7 @@
                 <template x-if="tech">
                     <div class="grid grid-cols-2 gap-3 border-t border-slate-100 px-4 py-3 text-xs dark:border-white/5">
                         <div>
-                            <p class="mb-1 font-semibold text-brand-700 dark:text-brand-300">Chart supports</p>
+                            <p class="mb-1 flex items-center gap-1 font-semibold text-brand-700 dark:text-brand-300">Chart supports <x-help title="Chart support & resistance" align="left">Price zones where Nifty turned repeatedly in the recent bars, found from swing highs and lows. (2×) means the level was touched twice — more touches = stronger level.</x-help></p>
                             <template x-for="l in tech.levels.support" :key="l.price"><p class="num" x-text="fmt(l.price) + '  (' + l.touches + '×)'"></p></template>
                             <p x-show="!tech.levels.support.length" class="t-muted">—</p>
                         </div>
@@ -247,7 +257,7 @@
 
             {{-- Latest commentary --}}
             <div class="card">
-                <div class="card-h"><h2 class="card-t flex items-center gap-2"><x-icon name="message" class="h-4 w-4 text-brand-600"/> Latest 5-min read</h2>
+                <div class="card-h"><h2 class="card-t flex items-center gap-2"><x-icon name="message" class="h-4 w-4 text-brand-600"/> Latest 5-min read <x-help title="5-minute commentary" align="right">Written automatically after every 5-minute candle closes (09:20 to 15:30). It reads the candle, VWAP, RSI, moving averages, nearby levels and option data, then gives an overall tone (bullish / bearish / neutral). It is information, not a trade call.</x-help></h2>
                     <span class="text-[11px] t-muted" x-text="comments[0] ? comments[0].date + ' · ' + comments[0].time + '–' + comments[0].close_time : ''"></span></div>
                 <div class="card-b text-sm leading-relaxed">
                     <template x-if="comments[0]">
@@ -262,10 +272,158 @@
         </div>
     </section>
 
+    {{-- ============ Market breadth + sector heatmap (Nifty 50) ============ --}}
+    <section id="breadth" class="grid scroll-mt-20 gap-6 xl:grid-cols-3">
+        <div class="card">
+            <div class="card-h">
+                <h2 class="card-t flex items-center gap-1.5">Nifty 50 market breadth
+                    <x-help title="Market breadth" align="left">How many of the 50 Nifty stocks are rising vs falling. A rally where most stocks rise (strong breadth) is healthier than one carried by a few heavyweights. If Nifty is up but decliners outnumber advancers, the move is narrow and can reverse easily.</x-help>
+                </h2>
+                <span class="text-[11px] t-muted" x-text="breadth ? breadth.updated_at : ''"></span>
+            </div>
+            <template x-if="breadth">
+                <div class="card-b space-y-5">
+                    <div>
+                        <div class="flex items-end justify-between">
+                            <div><p class="num text-3xl font-bold text-blue-600 dark:text-blue-400" x-text="breadth.advances"></p><p class="text-[11px] t-muted">Advancing</p></div>
+                            <div class="text-center">
+                                <p class="num text-lg font-bold" x-text="breadth.ad_ratio !== null ? breadth.ad_ratio : '—'"></p>
+                                <p class="flex items-center justify-center gap-1 text-[11px] t-muted">A/D ratio <x-help title="Advance / decline ratio" align="center">Advancing stocks divided by declining stocks. Above 1.5 = broad buying, below 0.67 = broad selling, around 1 = mixed / range-bound market.</x-help></p>
+                            </div>
+                            <div class="text-right"><p class="num text-3xl font-bold text-red-600 dark:text-red-400" x-text="breadth.declines"></p><p class="text-[11px] t-muted">Declining</p></div>
+                        </div>
+                        <div class="mt-3 flex h-3 overflow-hidden rounded-full bg-slate-200 dark:bg-white/10" role="img" :aria-label="breadth.advances + ' advancing, ' + breadth.unchanged + ' unchanged, ' + breadth.declines + ' declining'">
+                            <div class="h-3 bg-blue-600 dark:bg-blue-500" :style="`width:${breadth.advances / breadth.count * 100}%`"></div>
+                            <div class="h-3 bg-slate-300 dark:bg-white/20" :style="`width:${breadth.unchanged / breadth.count * 100}%`"></div>
+                            <div class="h-3 bg-red-600 dark:bg-red-500" :style="`width:${breadth.declines / breadth.count * 100}%`"></div>
+                        </div>
+                        <p class="mt-1 text-[11px] t-muted"><span x-text="breadth.unchanged"></span> unchanged · weighted move <span class="num font-semibold" :class="tone(breadth.weighted_chp)" x-text="pct(breadth.weighted_chp)"></span></p>
+                    </div>
+
+                    <div>
+                        <p class="mb-2 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">Spread of moves
+                            <x-help title="Spread of moves" align="left">How many stocks fall in each % change range today. A wide, even spread to the right means broad strength; a cluster near zero means a quiet, indecisive market.</x-help></p>
+                        <div class="flex h-24 items-end gap-1.5">
+                            <template x-for="b in breadth.distribution" :key="b.label">
+                                <div class="flex h-full flex-1 flex-col items-center justify-end gap-1" :title="b.label + ': ' + b.count + ' stocks'">
+                                    <span class="num text-[11px] font-semibold" x-text="b.count"></span>
+                                    <div class="w-full rounded-t" :class="b.side === 'up' ? 'bg-blue-600 dark:bg-blue-500' : 'bg-red-600 dark:bg-red-500'" :style="`height:${Math.max(2, b.count / Math.max(1, ...breadth.distribution.map(x => x.count)) * 64)}px`"></div>
+                                </div>
+                            </template>
+                        </div>
+                        <div class="mt-1 flex gap-1.5 text-center text-[9px] t-muted"><template x-for="b in breadth.distribution" :key="'l' + b.label"><span class="flex-1" x-text="b.label"></span></template></div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-3 text-center">
+                        <div class="rounded-xl bg-slate-50 p-2 dark:bg-white/5"><p class="num text-lg font-bold" x-text="breadth.near_high"></p><p class="flex items-center justify-center gap-1 text-[11px] t-muted">At day high <x-help title="At day high / low" align="center">Stocks trading within 0.2% of today's high (or low). Many at the high = buyers in control into the close; many at the low = sellers pressing.</x-help></p></div>
+                        <div class="rounded-xl bg-slate-50 p-2 dark:bg-white/5"><p class="num text-lg font-bold" x-text="breadth.near_low"></p><p class="text-[11px] t-muted">At day low</p></div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-4 text-xs">
+                        <div>
+                            <p class="mb-1 flex items-center gap-1 font-semibold text-blue-700 dark:text-blue-400">Top contributors <x-help title="Index contribution" align="left">Approximate Nifty points each stock adds or removes today = Nifty level × stock weight × stock % change. Uses approximate weights.</x-help></p>
+                            <template x-for="k in breadth.top_contributors" :key="'c' + k.symbol"><div class="flex justify-between py-0.5"><span class="font-semibold" x-text="k.symbol"></span><span class="num" :class="tone(k.points)" x-text="k.points === null ? pct(k.chp) : signed(k.points, 1) + ' pts'"></span></div></template>
+                        </div>
+                        <div>
+                            <p class="mb-1 font-semibold text-red-600">Top draggers</p>
+                            <template x-for="k in breadth.top_draggers" :key="'d' + k.symbol"><div class="flex justify-between py-0.5"><span class="font-semibold" x-text="k.symbol"></span><span class="num" :class="tone(k.points)" x-text="k.points === null ? pct(k.chp) : signed(k.points, 1) + ' pts'"></span></div></template>
+                        </div>
+                    </div>
+                </div>
+            </template>
+            <template x-if="!breadth">
+                <div class="card-b"><p class="text-sm t-muted" x-text="err.breadth || 'Loading Nifty 50 prices…'"></p><div x-show="!err.breadth" class="mt-3 space-y-2"><div class="skeleton h-8 w-full"></div><div class="skeleton h-24 w-full"></div></div></div>
+            </template>
+        </div>
+
+        <div class="card xl:col-span-2" x-data="heatmap()">
+            <div class="card-h flex-wrap">
+                <h2 class="card-t flex items-center gap-1.5">Sector heatmap — Nifty 50
+                    <x-help title="Sector heatmap" align="left">Each tile is one Nifty 50 stock, grouped by sector. Tile size = its weight in the index (bigger moves Nifty more). Colour = today's % change: blue up, red down, grey flat — stronger colour = bigger move (capped at ±3%). Hover a tile for details.</x-help>
+                </h2>
+                <div class="flex items-center gap-3">
+                    <div class="hidden items-center gap-1 text-[10px] t-muted sm:flex" aria-hidden="true">
+                        <span>−3%</span>
+                        <span class="h-2.5 w-28 rounded-full" style="background: linear-gradient(90deg,#dc2626,#e5e7eb 50%,#2563eb)"></span>
+                        <span>+3%</span>
+                    </div>
+                    <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold dark:bg-white/5">
+                        <button @click="mode = 'map'" class="rounded-md px-2 py-1" :class="mode === 'map' ? 'bg-white shadow dark:bg-ink-600' : 't-muted'">Heatmap</button>
+                        <button @click="mode = 'table'" class="rounded-md px-2 py-1" :class="mode === 'table' ? 'bg-white shadow dark:bg-ink-600' : 't-muted'">Sectors</button>
+                    </div>
+                </div>
+            </div>
+            <div x-show="mode === 'map'" class="p-2">
+                <div x-ref="box" class="relative w-full overflow-hidden rounded-lg" :style="`height:${height}px`" @mouseleave="hover = null">
+                    <template x-for="s in layout.sectors" :key="'s' + s.sector">
+                        <div class="absolute rounded-md border border-white dark:border-ink-800" :style="`left:${s.x}px;top:${s.y}px;width:${s.w}px;height:${s.h}px`">
+                            <p x-show="s.showHead" class="truncate px-1.5 text-[10px] font-bold uppercase tracking-wide t-muted" style="line-height:15px">
+                                <span x-text="s.sector"></span> <span class="num" :class="tone(s.chp)" x-text="pct(s.chp)"></span>
+                            </p>
+                        </div>
+                    </template>
+                    <template x-for="t in layout.tiles" :key="t.symbol">
+                        <div class="absolute flex cursor-default flex-col items-center justify-center overflow-hidden rounded-[3px] text-center transition-colors"
+                             :style="`left:${t.x + 1}px;top:${t.y + 1}px;width:${Math.max(0, t.w - 2)}px;height:${Math.max(0, t.h - 2)}px;background:${t.color.bg};color:${t.color.fg}`"
+                             @mousemove="move($event, t)" :aria-label="t.symbol + ' ' + pct(t.chp)">
+                            <template x-if="t.h > 26 && t.w > t.symbol.length * (t.w > 90 && t.h > 50 ? 9 : 6.6) + 6">
+                                <div class="leading-tight">
+                                    <p class="font-bold" :class="t.w > 90 && t.h > 50 ? 'text-sm' : 'text-[10px]'" x-text="t.symbol"></p>
+                                    <p class="num" :class="t.w > 90 && t.h > 50 ? 'text-xs' : 'text-[9px]'" x-text="pct(t.chp)"></p>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                    <div x-show="hover" x-cloak class="pointer-events-none absolute z-10 w-52 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs shadow-lg dark:border-white/10 dark:bg-ink-700" :style="hover && `left:${hover.x}px;top:${hover.y}px`">
+                        <template x-if="hover">
+                            <div>
+                                <p class="font-semibold" x-text="hover.t.name"></p>
+                                <p class="t-muted" x-text="hover.t.sector"></p>
+                                <div class="mt-1 grid grid-cols-2 gap-x-2">
+                                    <span class="t-muted">LTP</span><span class="num text-right" x-text="fmt(hover.t.lp)"></span>
+                                    <span class="t-muted">Change</span><span class="num text-right font-semibold" :class="tone(hover.t.chp)" x-text="pct(hover.t.chp)"></span>
+                                    <span class="t-muted">Weight</span><span class="num text-right" x-text="fmt(hover.t.weight, 2) + '%'"></span>
+                                    <span class="t-muted">Nifty pts</span><span class="num text-right" :class="tone(hover.t.points)" x-text="hover.t.points === null ? '—' : signed(hover.t.points, 1)"></span>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                    <p x-show="!breadth" class="absolute inset-0 flex items-center justify-center text-sm t-muted">Loading heatmap…</p>
+                </div>
+            </div>
+            <div x-show="mode === 'table'" x-cloak class="overflow-x-auto">
+                <table class="tbl">
+                    <thead><tr><th>Sector</th><th class="text-right">Weight</th><th class="text-right">Up / Down</th><th class="text-right">Avg move</th><th class="w-1/3 text-center">Nifty points</th></tr></thead>
+                    <tbody>
+                    <template x-for="s in (breadth?.sectors || [])" :key="'t' + s.sector">
+                        <tr>
+                            <td class="font-medium" x-text="s.sector"></td>
+                            <td class="num text-right text-xs" x-text="fmt(s.weight, 1) + '%'"></td>
+                            <td class="num text-right text-xs"><span class="text-blue-600 dark:text-blue-400" x-text="s.adv"></span> / <span class="text-red-600" x-text="s.dec"></span></td>
+                            <td class="num text-right text-xs font-semibold" :class="tone(s.chp)" x-text="pct(s.chp)"></td>
+                            <td>
+                                <div class="flex items-center gap-2">
+                                    <div class="relative h-2.5 flex-1">
+                                        <div class="absolute inset-y-0 left-1/2 w-px bg-slate-300 dark:bg-white/15"></div>
+                                        <div class="absolute inset-y-0 rounded" :class="s.points >= 0 ? 'left-1/2 bg-blue-600 dark:bg-blue-500' : 'right-1/2 bg-red-600 dark:bg-red-500'"
+                                             :style="`width:${Math.max(0.5, Math.abs(s.points || 0) / Math.max(1, ...breadth.sectors.map(x => Math.abs(x.points || 0))) * 50)}%`"></div>
+                                    </div>
+                                    <span class="num w-14 text-right text-xs" x-text="s.points === null ? '—' : signed(s.points, 1)"></span>
+                                </div>
+                            </td>
+                        </tr>
+                    </template>
+                    </tbody>
+                </table>
+            </div>
+            <p class="border-t border-slate-100 px-4 py-2 text-[11px] t-muted dark:border-white/5">Sector avg move is weight-weighted. Weights are approximate (admin can update them). Source: <span x-text="breadth?.source === 'fyers' ? 'Fyers live' : 'free delayed feed'"></span>.</p>
+        </div>
+    </section>
+
     {{-- ============ Total OI change: today and last hour ============ --}}
     <section class="card">
         <div class="card-h">
-            <h2 class="card-t">Open interest change — Nifty options</h2>
+            <h2 class="card-t flex items-center gap-1.5">Open interest change — Nifty options <x-help title="Open interest change" align="left">Open interest (OI) = number of option contracts still open. 'Today' compares with yesterday's close; 'Last 1 hour' compares with a reading taken about an hour ago. Writers (sellers) dominate Nifty options, so rising put OI usually means support is being built, rising call OI means resistance. Falling OI = positions being closed (unwinding).</x-help></h2>
             <span class="text-[11px] t-muted" x-text="opt ? 'Expiry ' + (opt.expiry || '—') + ' · all strikes' : ''"></span>
         </div>
         <div class="grid divide-y divide-slate-100 dark:divide-white/5 md:grid-cols-2 md:divide-x md:divide-y-0">
@@ -311,14 +469,14 @@
     {{-- ============ Options & OI ============ --}}
     <section id="options" class="grid scroll-mt-20 gap-6 xl:grid-cols-3">
         <div class="card">
-            <div class="card-h"><h2 class="card-t">Options sentiment</h2><span class="text-[11px] t-muted" x-text="opt ? 'Expiry ' + (opt.expiry || '—') + ' · ' + (opt.source || '') : ''"></span></div>
+            <div class="card-h"><h2 class="card-t flex items-center gap-1.5">Options sentiment <x-help title="Options sentiment" align="left">Summary of the current-expiry Nifty option chain: PCR, max pain, ATM strike, total call / put OI with today's change (Δ), and the strikes where the most OI sits (support / resistance) or is being added fastest (fresh build-up).</x-help></h2><span class="text-[11px] t-muted" x-text="opt ? 'Expiry ' + (opt.expiry || '—') + ' · ' + (opt.source || '') : ''"></span></div>
             <div class="card-b space-y-5">
                 <template x-if="opt">
                     <div class="space-y-5">
                         <div>
                             <div class="flex items-end justify-between">
                                 <div><p class="text-[11px] t-muted">Put–Call Ratio</p><p class="num text-3xl font-bold" x-text="fmt(opt.pcr)"></p></div>
-                                <div class="text-right"><p class="text-[11px] t-muted">PCR of today's OI change</p><p class="num text-lg font-semibold" x-text="fmt(opt.pcr_change)"></p></div>
+                                <div class="text-right"><p class="flex items-center justify-end gap-1 text-[11px] t-muted">PCR of today's OI change <x-help title="Change-in-OI PCR" align="right">Put OI added today ÷ call OI added today. It shows what traders are doing today rather than the total position: above 1 = more fresh put writing (bullish), below 1 = more fresh call writing (bearish).</x-help></p><p class="num text-lg font-semibold" x-text="fmt(opt.pcr_change)"></p></div>
                             </div>
                             <div class="relative mt-3 h-2.5 rounded-full bg-gradient-to-r from-red-500 via-slate-300 to-brand-600 dark:via-slate-600">
                                 <span class="absolute -top-1 h-4.5 w-1.5 -translate-x-1/2 rounded-full bg-slate-900 ring-2 ring-white dark:bg-white dark:ring-ink-800" style="height:18px" :style="`left:${pcrPos}%`"></span>
@@ -335,7 +493,7 @@
                             <div>
                                 <p class="mb-1.5 font-semibold text-brand-700 dark:text-brand-300">OI support (put writers)</p>
                                 <template x-for="s in opt.support" :key="s.strike"><div class="flex justify-between py-0.5"><span class="num font-semibold" x-text="s.strike"></span><span class="num t-muted" x-text="compact(s.oi)"></span></div></template>
-                                <p class="mb-1.5 mt-3 font-semibold text-brand-700 dark:text-brand-300">Fresh put build-up</p>
+                                <p class="mb-1.5 mt-3 flex items-center gap-1 font-semibold text-brand-700 dark:text-brand-300">Fresh put build-up <x-help title="Fresh build-up" align="left">Strikes where the most new OI was added today. Fresh put writing below the price strengthens support; fresh call writing above the price strengthens resistance.</x-help></p>
                                 <template x-for="s in opt.support_buildup" :key="'b'+s.strike"><div class="flex justify-between py-0.5"><span class="num font-semibold" x-text="s.strike"></span><span class="num" :class="tone(s.oi)" x-text="compact(s.oi)"></span></div></template>
                             </div>
                             <div>
@@ -354,7 +512,7 @@
         </div>
 
         <div class="card xl:col-span-2">
-            <div class="card-h"><h2 class="card-t">Open interest &amp; OI change by strike</h2>
+            <div class="card-h"><h2 class="card-t flex items-center gap-1.5">Open interest &amp; OI change by strike <x-help title="OI by strike" align="left">Call OI (red, left) and put OI (blue, right) for strikes around the current price, with today's change (Δ) on the outside. ATM = strike nearest the price, MP = max pain. Long bars are the walls traders watch.</x-help></h2>
                 <div class="flex items-center gap-3 text-[11px]"><span class="flex items-center gap-1"><span class="h-2 w-3 rounded bg-red-500"></span>Calls</span><span class="flex items-center gap-1"><span class="h-2 w-3 rounded bg-brand-600"></span>Puts</span></div></div>
             <div class="overflow-x-auto scroll-thin">
                 <table class="tbl min-w-[640px]">
@@ -394,7 +552,7 @@
     {{-- ============ Heavyweights + order flow ============ --}}
     <section class="grid gap-6 xl:grid-cols-2">
         <div class="card">
-            <div class="card-h"><h2 class="card-t">Top 10 Nifty heavyweights</h2>
+            <div class="card-h"><h2 class="card-t flex items-center gap-1.5">Top 10 Nifty heavyweights <x-help title="Heavyweights" align="left">The ten largest Nifty stocks by index weight — together they make up over half the index, so they drive most of its moves. Index impact = approximate Nifty points each stock adds or removes today.</x-help></h2>
                 <span class="text-[11px] t-muted">Net impact <span class="num font-bold" :class="tone(snap?.heavyweight_breadth?.points)" x-text="snap ? signed(snap.heavyweight_breadth.points, 1) + ' pts' : ''"></span></span></div>
             <table class="tbl">
                 <thead><tr><th>Stock</th><th class="text-right">LTP</th><th class="text-right">Change</th><th class="text-right">Weight</th><th class="w-1/4">Index impact</th></tr></thead>
@@ -421,7 +579,7 @@
         </div>
 
         <div id="flow" class="card scroll-mt-20">
-            <div class="card-h"><h2 class="card-t">Nifty futures order flow &amp; big orders</h2><span class="text-[11px] t-muted" x-text="snap?.orderflow?.symbol || ''"></span></div>
+            <div class="card-h"><h2 class="card-t flex items-center gap-1.5">Nifty futures order flow &amp; big orders <x-help title="Order flow" align="right">From the Nifty futures order book (needs the Fyers feed). Buyers / Sellers = total quantity waiting to buy vs sell. Bids / Asks = the best 5 price levels; bold rows are unusually large orders. Big trades = sudden jumps in traded volume between refreshes — side is estimated from whether price ticked up or down.</x-help></h2><span class="text-[11px] t-muted" x-text="snap?.orderflow?.symbol || ''"></span></div>
             <template x-if="snap?.orderflow">
                 <div class="card-b space-y-5">
                     <div>
@@ -460,7 +618,7 @@
             </template>
             <template x-if="tech?.delta">
                 <div class="border-t border-slate-100 px-4 py-3 text-xs dark:border-white/5">
-                    <p class="mb-1 font-semibold">Intraday volume delta (estimate)</p>
+                    <p class="mb-1 flex items-center gap-1 font-semibold">Intraday volume delta (estimate) <x-help title="Volume delta" align="left">For each futures candle today, volume is counted as buying if the candle closed up and selling if it closed down. Net positive = buyers more aggressive overall. It is an approximation, not true tick-by-tick order flow.</x-help></p>
                     <div class="flex h-10 items-center gap-px">
                         <template x-for="d in tech.delta.series" :key="d.time">
                             <div class="flex h-full flex-1 flex-col justify-center"><div :class="d.value >= 0 ? 'self-end bg-emerald-500' : 'bg-red-500'" class="w-full rounded-sm" :style="`height:${Math.max(4, Math.abs(d.value) / Math.max(...tech.delta.series.map(x => Math.abs(x.value)), 1) * 100)}%`"></div></div>
@@ -475,7 +633,7 @@
     {{-- ============ Commentary, FII/DII, Global ============ --}}
     <section class="grid gap-6 xl:grid-cols-3">
         <div id="commentary" class="card scroll-mt-20 xl:col-span-1">
-            <div class="card-h"><h2 class="card-t">5-minute commentary</h2><span class="chip-blue">Auto · every candle</span></div>
+            <div class="card-h"><h2 class="card-t flex items-center gap-1.5">5-minute commentary <x-help title="Commentary timeline" align="left">Every 5-minute candle's commentary, newest first. The dot shows the tone: green bullish, red bearish, grey neutral. Use it to see how the market's story developed through the day.</x-help></h2><span class="chip-blue">Auto · every candle</span></div>
             <ol class="max-h-[520px] space-y-0 overflow-y-auto scroll-thin">
                 <template x-for="c in comments" :key="c.id">
                     <li class="relative border-b border-slate-100 py-3 pl-8 pr-4 text-sm dark:border-white/5">
@@ -489,7 +647,7 @@
         </div>
 
         <div id="fii" class="card scroll-mt-20">
-            <div class="card-h"><h2 class="card-t">FII / DII cash activity</h2><span class="text-[11px] t-muted" x-text="fii?.[0]?.date || ''"></span></div>
+            <div class="card-h"><h2 class="card-t flex items-center gap-1.5">FII / DII cash activity <x-help title="FII / DII" align="left">Net buying (+) or selling (−) in the cash market, in ₹ crore, published by NSE after market hours. FII = foreign investors, DII = Indian institutions (mutual funds, insurers). Sustained FII selling often weighs on Nifty; DII buying often cushions it.</x-help></h2><span class="text-[11px] t-muted" x-text="fii?.[0]?.date || ''"></span></div>
             <div class="card-b space-y-4">
                 <template x-for="cat in ['FII', 'DII']" :key="cat">
                     <div x-show="fiiRow(cat)" class="rounded-xl border border-slate-100 p-4 dark:border-white/5">
@@ -509,7 +667,7 @@
         </div>
 
         <div class="card">
-            <div class="card-h"><h2 class="card-t flex items-center gap-2"><x-icon name="globe" class="h-4 w-4 text-brand-600"/> Global cues &amp; macro</h2></div>
+            <div class="card-h"><h2 class="card-t flex items-center gap-2"><x-icon name="globe" class="h-4 w-4 text-brand-600"/> Global cues &amp; macro <x-help title="Global cues" align="right">US index futures and Asian markets hint at the opening mood. The dollar index (DXY) and US 10-year yield matter for foreign flows: a stronger dollar / higher yields usually mean FII selling in India. Gold and Brent show risk sentiment and inflation pressure.</x-help></h2></div>
             <table class="tbl">
                 <tbody>
                 <template x-for="g in [...Object.values(snap?.global || {}), ...Object.entries(snap?.macro || {}).filter(([k]) => !['crude','usdinr'].includes(k)).map(([,v]) => v)]" :key="g.symbol">
@@ -530,7 +688,7 @@
     <section class="grid gap-6 xl:grid-cols-3">
         <div id="news" class="card scroll-mt-20 xl:col-span-2">
             <div class="card-h">
-                <h2 class="card-t">Market &amp; geopolitical news</h2>
+                <h2 class="card-t flex items-center gap-1.5">Market &amp; geopolitical news <x-help title="News" align="left">Latest headlines from the RSS feeds chosen by the admin, refreshed every 5 minutes. The dot is a simple keyword-based tone guess — green positive, red negative, grey neutral — always read the article before acting.</x-help></h2>
                 <div class="flex gap-1 text-xs">
                     <template x-for="[k, l] in [['all','All'],['market','Market'],['global','Global']]" :key="k">
                         <button @click="newsTab = k" class="rounded-lg px-2.5 py-1 font-semibold" :class="newsTab === k ? 'bg-brand-600 text-white' : 't-muted hover:bg-slate-100 dark:hover:bg-white/5'" x-text="l"></button>
@@ -554,7 +712,7 @@
         </div>
 
         <div id="voices" class="card scroll-mt-20" x-data="{ h: '{{ $handles->first()?->handle }}' }">
-            <div class="card-h"><h2 class="card-t">Market voices on X</h2></div>
+            <div class="card-h"><h2 class="card-t flex items-center gap-1.5">Market voices on X <x-help title="Market voices" align="right">Recent posts from market accounts selected by the admin, via X's free embed. If posts don't load (X sometimes blocks embeds), use the link to open the account on X.</x-help></h2></div>
             @if ($handles->isEmpty())
                 <p class="card-b text-sm t-muted">No handles configured yet.</p>
             @else

@@ -3,6 +3,7 @@
 namespace App\Services\Market;
 
 use App\Models\Heavyweight;
+use App\Models\IndexConstituent;
 use App\Models\OiSnapshot;
 use App\Services\TwConfig;
 use Carbon\Carbon;
@@ -325,6 +326,105 @@ class MarketDataService
             }
 
             return ['source' => $source, 'items' => $out];
+        });
+    }
+
+    /**
+     * Nifty 50 market breadth + sector heatmap data. One quotes call for all 50 (Fyers) or a parallel
+     * free fallback; cached for the dashboard refresh interval (min 15s).
+     */
+    public function breadth(): ?array
+    {
+        $ttl = max(15, TwConfig::int('refresh_seconds', 10));
+
+        return Cache::remember('tw.breadth', $ttl, function () {
+            $members = IndexConstituent::where('is_active', true)->get();
+            if ($members->isEmpty()) {
+                return null;
+            }
+            $quotes = [];
+            $source = 'free';
+            if ($this->fyers->isConnected()) {
+                try {
+                    $q = $this->fyers->quotes($members->map(fn ($m) => 'NSE:'.$m->symbol.'-EQ')->all());
+                    foreach ($members as $m) {
+                        if (isset($q['NSE:'.$m->symbol.'-EQ'])) {
+                            $quotes[$m->symbol] = $q['NSE:'.$m->symbol.'-EQ'];
+                        }
+                    }
+                    $source = 'fyers';
+                } catch (Throwable) {
+                    $quotes = [];
+                }
+            }
+            $missing = $members->reject(fn ($m) => isset($quotes[$m->symbol]));
+            if ($missing->isNotEmpty()) {
+                $yq = $this->yahoo->quotes($missing->map(fn ($m) => $m->symbol.'.NS')->values()->all());
+                foreach ($missing as $m) {
+                    if (isset($yq[$m->symbol.'.NS'])) {
+                        $quotes[$m->symbol] = $yq[$m->symbol.'.NS'];
+                    }
+                }
+            }
+            if (! $quotes) {
+                return null;
+            }
+
+            $nifty = $this->snapshot()['indices']['nifty']['lp'] ?? null;
+            $totalW = max(0.01, $members->whereIn('symbol', array_keys($quotes))->sum('weight'));
+            $stocks = [];
+            foreach ($members as $m) {
+                $q = $quotes[$m->symbol] ?? null;
+                if (! $q) {
+                    continue;
+                }
+                $w = $m->weight / $totalW * 100; // normalised to the stocks we have prices for
+                $nearHigh = ($q['high'] ?? 0) > 0 && $q['lp'] >= $q['high'] * 0.998;
+                $nearLow = ($q['low'] ?? 0) > 0 && $q['lp'] <= $q['low'] * 1.002;
+                $stocks[] = [
+                    'symbol' => $m->symbol, 'name' => $m->name, 'sector' => $m->sector, 'weight' => round($w, 2),
+                    'lp' => $q['lp'], 'chp' => round($q['chp'], 2),
+                    'points' => $nifty ? round($nifty * $w / 100 * $q['chp'] / 100, 1) : null,
+                    'near_high' => $nearHigh, 'near_low' => $nearLow,
+                ];
+            }
+            $c = collect($stocks);
+            $adv = $c->where('chp', '>', 0)->count();
+            $dec = $c->where('chp', '<', 0)->count();
+
+            $buckets = [['label' => '≤ −2%', 'min' => -INF, 'max' => -2], ['label' => '−2 to −1%', 'min' => -2, 'max' => -1], ['label' => '−1 to 0%', 'min' => -1, 'max' => 0],
+                ['label' => '0 to +1%', 'min' => 0, 'max' => 1], ['label' => '+1 to +2%', 'min' => 1, 'max' => 2], ['label' => '≥ +2%', 'min' => 2, 'max' => INF]];
+            $dist = array_map(fn ($b) => ['label' => $b['label'], 'side' => $b['max'] <= 0 ? 'down' : 'up',
+                'count' => $c->filter(fn ($s) => $b['max'] <= 0 ? ($s['chp'] > $b['min'] && $s['chp'] <= $b['max'] && $s['chp'] < 0) : ($s['chp'] >= $b['min'] && $s['chp'] < $b['max'] && $s['chp'] > 0))->count()], $buckets);
+
+            $sectors = $c->groupBy('sector')->map(function ($g, $name) {
+                $w = $g->sum('weight');
+
+                return [
+                    'sector' => $name, 'weight' => round($w, 2), 'stocks' => $g->count(),
+                    'chp' => $w > 0 ? round($g->sum(fn ($s) => $s['chp'] * $s['weight']) / $w, 2) : 0,
+                    'points' => round($g->sum('points'), 1),
+                    'adv' => $g->where('chp', '>', 0)->count(), 'dec' => $g->where('chp', '<', 0)->count(),
+                ];
+            })->sortByDesc('weight')->values();
+
+            return [
+                'source' => $source,
+                'updated_at' => now('Asia/Kolkata')->format('H:i:s'),
+                'count' => $c->count(),
+                'advances' => $adv,
+                'declines' => $dec,
+                'unchanged' => $c->count() - $adv - $dec,
+                'ad_ratio' => $dec ? round($adv / $dec, 2) : null,
+                'near_high' => $c->where('near_high', true)->count(),
+                'near_low' => $c->where('near_low', true)->count(),
+                'weighted_chp' => round($c->sum(fn ($s) => $s['chp'] * $s['weight']) / 100, 2),
+                'distribution' => $dist,
+                'top_contributors' => $c->sortByDesc('points')->take(5)->values()->all(),
+                'top_draggers' => $c->sortBy('points')->take(5)->values()->all(),
+                'sectors' => $sectors->all(),
+                'stocks' => $c->sortByDesc('weight')->values()->all(),
+            ];
         });
     }
 

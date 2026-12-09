@@ -25,6 +25,11 @@ class MarketController extends Controller
         return $this->safe(fn () => $this->market->technicals((int) $request->query('tf', 5)));
     }
 
+    public function breadth()
+    {
+        return $this->safe(fn () => $this->market->breadth() ?? ['unavailable' => true]);
+    }
+
     public function minis()
     {
         return $this->safe(fn () => $this->market->minis());

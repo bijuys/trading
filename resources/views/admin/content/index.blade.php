@@ -3,7 +3,14 @@
 @section('content')
 <div class="grid gap-6 xl:grid-cols-3">
     <div class="card xl:col-span-2">
-        <div class="card-h"><h2 class="card-t">{{ $cfg['title'] }}</h2><span class="text-xs t-muted">{{ $items->count() }} items</span></div>
+        <div class="card-h"><h2 class="card-t">{{ $cfg['title'] }}</h2>
+            <div class="flex items-center gap-2">
+                @foreach ($cfg['actions'] ?? [] as $act)
+                    <form method="POST" action="{{ route($act['route']) }}">@csrf<button class="btn-primary btn-sm"><x-icon name="refresh" class="h-3.5 w-3.5"/> {{ $act['label'] }}</button></form>
+                @endforeach
+                <span class="text-xs t-muted">{{ $items->count() }} items</span>
+            </div>
+        </div>
         <ul class="divide-y divide-slate-100 dark:divide-white/5">
             @forelse ($items as $item)
                 <li x-data="{ edit: false }" class="px-4 py-3">

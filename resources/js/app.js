@@ -70,8 +70,8 @@ Alpine.data('theme', () => ({
 
 // ---------------------------------------------------------------- dashboard data
 Alpine.data('dashboard', (cfg) => ({
-    snap: null, opt: null, tech: null, news: [], fii: null, comments: [], commentaryState: null, minis: null,
-    err: { snap: null, opt: null, news: null, fii: null },
+    snap: null, opt: null, tech: null, news: [], fii: null, comments: [], commentaryState: null, minis: null, breadth: null,
+    err: { snap: null, opt: null, news: null, fii: null, breadth: null },
     newsTab: 'all', flash: {}, prev: {},
     ...window.tw,
 
@@ -82,6 +82,7 @@ Alpine.data('dashboard', (cfg) => ({
         every(1_800_000, () => this.loadFii());
         every(30_000, () => this.loadCommentary());
         every(60_000, () => this.loadMinis());
+        every(Math.max(15, cfg.refresh) * 1000, () => this.loadBreadth());
         window.addEventListener('tw-tech', (e) => { this.tech = e.detail; });
     },
 
@@ -114,6 +115,9 @@ Alpine.data('dashboard', (cfg) => ({
     },
     async loadCommentary() {
         try { const r = await api(cfg.urls.commentary); this.comments = r?.items || []; this.commentaryState = r; } catch (e) { /* keep last */ }
+    },
+    async loadBreadth() {
+        try { const b = await api(cfg.urls.breadth); this.breadth = b?.unavailable ? null : b; this.err.breadth = b?.unavailable ? 'Breadth data unavailable right now.' : null; } catch (e) { this.err.breadth = e.message; }
     },
     async loadMinis() {
         try { this.minis = await api(cfg.urls.minis); } catch (e) { /* keep last */ }
@@ -586,6 +590,64 @@ Alpine.data('aiPeriod', (url) => ({
         this.busy = true; this.error = '';
         try { const r = await api(url, { method: 'POST' }); this.text = r.review; } catch (e) { this.error = e.message; }
         this.busy = false;
+    },
+}));
+
+// ---------------------------------------------------------------- Nifty 50 sector heatmap (squarified treemap)
+function squarify(items, x, y, w, h) {
+    // items: [{value, ...}] sorted desc; returns items with {x,y,w,h}
+    const total = items.reduce((a, b) => a + b.value, 0);
+    if (!total || w <= 0 || h <= 0) return [];
+    const scale = (w * h) / total;
+    const nodes = items.map((it) => ({ ...it, area: it.value * scale }));
+    const out = []; let rect = { x, y, w, h }; let row = [];
+    const worst = (r, side) => { const s = r.reduce((a, b) => a + b.area, 0); const mx = Math.max(...r.map((n) => n.area)), mn = Math.min(...r.map((n) => n.area)); return Math.max((side * side * mx) / (s * s), (s * s) / (side * side * mn)); };
+    const layout = (r) => {
+        const s = r.reduce((a, b) => a + b.area, 0);
+        if (rect.w >= rect.h) { const cw = s / rect.h; let cy = rect.y; r.forEach((n) => { const nh = n.area / cw; out.push({ ...n, x: rect.x, y: cy, w: cw, h: nh }); cy += nh; }); rect = { x: rect.x + cw, y: rect.y, w: rect.w - cw, h: rect.h }; }
+        else { const rh = s / rect.w; let cx = rect.x; r.forEach((n) => { const nw = n.area / rh; out.push({ ...n, x: cx, y: rect.y, w: nw, h: rh }); cx += nw; }); rect = { x: rect.x, y: rect.y + rh, w: rect.w, h: rect.h - rh }; }
+    };
+    nodes.forEach((n) => {
+        const side = Math.min(rect.w, rect.h);
+        if (!row.length || worst([...row, n], side) <= worst(row, side)) row.push(n);
+        else { layout(row); row = [n]; }
+    });
+    if (row.length) layout(row);
+    return out;
+}
+const mixHex = (a, b, t) => { const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); const A = p(a), B = p(b); return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
+
+Alpine.data('heatmap', () => ({
+    width: 0, height: 420, hover: null, mode: 'map',
+    init() {
+        const measure = () => { this.width = this.$refs.box?.clientWidth || 0; this.height = this.width < 640 ? 520 : 420; };
+        measure();
+        new ResizeObserver(measure).observe(this.$el);
+        window.addEventListener('tw-theme', () => { this.width = this.width + 0.0001; });
+    },
+    tileColor(chp) {
+        const d = isDark(); const t = Math.min(1, Math.abs(chp || 0) / 3);
+        const mid = d ? '#2a2f3a' : '#e5e7eb';
+        if (!chp) return { bg: mid, fg: d ? '#cbd5e1' : '#334155' };
+        const end = chp > 0 ? (d ? '#3b82f6' : '#2563eb') : (d ? '#ef4444' : '#dc2626');
+        return { bg: mixHex(mid, end, 0.25 + 0.75 * t), fg: t > 0.35 ? '#ffffff' : (d ? '#e2e8f0' : '#0f172a') };
+    },
+    get layout() {
+        const b = this.breadth; if (!b || !this.width) return { sectors: [], tiles: [] };
+        const W = this.width, H = this.height, head = 16;
+        const secs = squarify(b.sectors.map((s) => ({ ...s, value: s.weight })).sort((a, z) => z.value - a.value), 0, 0, W, H);
+        const tiles = [];
+        secs.forEach((s) => {
+            const inner = { x: s.x + 1, y: s.y + (s.h > 60 && s.w > 70 ? head : 1), w: s.w - 2, h: s.h - (s.h > 60 && s.w > 70 ? head + 1 : 2) };
+            const st = b.stocks.filter((k) => k.sector === s.sector).map((k) => ({ ...k, value: k.weight })).sort((a, z) => z.value - a.value);
+            squarify(st, inner.x, inner.y, inner.w, inner.h).forEach((t) => tiles.push({ ...t, color: this.tileColor(t.chp) }));
+        });
+        return { sectors: secs.map((s) => ({ ...s, showHead: s.h > 60 && s.w > 70 })), tiles };
+    },
+    move(e, t) {
+        const r = this.$refs.box.getBoundingClientRect();
+        const x = e.clientX - r.left, y = e.clientY - r.top;
+        this.hover = { t, x: Math.min(x + 14, r.width - 220), y: Math.min(y + 14, this.height - 120) };
     },
 }));
 
