@@ -132,6 +132,41 @@ class YahooClient
         return $out;
     }
 
+    /**
+     * Candles for several symbols in parallel, Fyers format.
+     *
+     * @param  array<string,string>  $symbols  key => Yahoo symbol
+     * @return array<string,array<int,array>>
+     */
+    public function candlesMany(array $symbols, string $range = '5d', string $interval = '5m'): array
+    {
+        if (! $symbols) {
+            return [];
+        }
+        $responses = Http::pool(fn ($pool) => collect($symbols)->map(
+            fn ($s, $k) => $pool->as((string) $k)->timeout(TwConfig::int('http_timeout', 8))
+                ->withHeaders(['User-Agent' => 'Mozilla/5.0 Tradingwise'])
+                ->get(self::BASE.rawurlencode($s), ['range' => $range, 'interval' => $interval])
+        )->values()->all());
+        $out = [];
+        foreach ($symbols as $k => $s) {
+            $res = $responses[(string) $k] ?? null;
+            if (! $res instanceof \Illuminate\Http\Client\Response || ! $res->successful()) {
+                continue;
+            }
+            $r = $res->json('chart.result.0') ?? [];
+            $q = $r['indicators']['quote'][0] ?? [];
+            foreach ($r['timestamp'] ?? [] as $i => $t) {
+                if (($q['close'][$i] ?? null) === null) {
+                    continue;
+                }
+                $out[$k][] = [(int) $t, (float) ($q['open'][$i] ?? 0), (float) ($q['high'][$i] ?? 0), (float) ($q['low'][$i] ?? 0), (float) $q['close'][$i], (float) ($q['volume'][$i] ?? 0)];
+            }
+        }
+
+        return $out;
+    }
+
     /** Candles in Fyers format: [[epoch, o, h, l, c, v], ...] */
     public function candles(string $symbol, string $range = '5d', string $interval = '5m'): array
     {

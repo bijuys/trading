@@ -270,6 +270,125 @@ class MarketDataService
      * Small intraday line charts: Bank Nifty, Sensex and the first 5 heavyweights.
      * Latest session's 5-minute closes, cached 60s.
      */
+    /**
+     * Volume picture for the dashboard: today's volume, the current 5-minute candle and how both compare
+     * with the same time of day over the previous sessions (relative volume).
+     * Nifty / Bank Nifty use their current-month futures (indices have no traded volume of their own);
+     * without Fyers, Yahoo's index volume is used instead. Cached 60 s.
+     */
+    public function volumes(): array
+    {
+        return Cache::remember('tw.volumes', 60, function () {
+            $niftyFut = FyersClient::currentNiftyFuture();
+            $items = [
+                'nifty' => ['fyers' => $niftyFut, 'yahoo' => '^NSEI', 'basis' => 'futures'],
+                'banknifty' => ['fyers' => FyersClient::currentFuture('BANKNIFTY'), 'yahoo' => '^NSEBANK', 'basis' => 'futures'],
+            ];
+            foreach (Heavyweight::where('is_active', true)->orderBy('sort')->orderByDesc('weight')->limit(10)->get() as $h) {
+                $items['stk_'.$h->symbol] = ['fyers' => 'NSE:'.$h->symbol.'-EQ', 'yahoo' => $h->symbol.'.NS', 'basis' => 'stock'];
+            }
+
+            $candles = [];
+            $source = [];
+            if ($this->fyers->isConnected()) {
+                $from = now('Asia/Kolkata')->subDays(8);
+                foreach ($items as $k => $it) {
+                    try {
+                        $c = $this->fyers->history($it['fyers'], '5', $from, now('Asia/Kolkata'));
+                        if ($c && array_sum(array_column($c, 5)) > 0) {
+                            $candles[$k] = $c;
+                            $source[$k] = $it['basis'] === 'futures' ? 'futures' : 'fyers';
+                        }
+                    } catch (Throwable) {
+                        // fall back below
+                    }
+                }
+            }
+            $missing = array_diff_key($items, $candles);
+            if ($missing) {
+                foreach ($this->yahoo->candlesMany(array_map(fn ($it) => $it['yahoo'], $missing), '5d', '5m') as $k => $c) {
+                    if (array_sum(array_column($c, 5)) > 0) {
+                        $candles[$k] = $c;
+                        $source[$k] = $items[$k]['basis'] === 'futures' ? 'index' : 'yahoo';
+                    }
+                }
+            }
+
+            $out = [];
+            foreach ($candles as $k => $c) {
+                if ($v = self::volumeStats($c)) {
+                    $out[$k] = $v + ['basis' => $source[$k]];
+                }
+            }
+            $out['nifty_fut'] = ($out['nifty']['basis'] ?? null) === 'futures' ? $out['nifty'] : null;
+
+            return $out;
+        });
+    }
+
+    /**
+     * @param  array<int,array>  $candles  5-minute [epoch, o, h, l, c, v], several sessions
+     */
+    public static function volumeStats(array $candles, ?int $nowTs = null): ?array
+    {
+        $days = [];
+        foreach ($candles as $c) {
+            $ist = (int) $c[0] + 19800;
+            $slot = intdiv(($ist % 86400) - (9 * 3600 + 15 * 60), 300);
+            if ($slot < 0 || $slot > 75) {
+                continue;
+            }
+            $days[gmdate('Y-m-d', $ist)][$slot] = ($days[gmdate('Y-m-d', $ist)][$slot] ?? 0) + (float) $c[5];
+        }
+        if (! $days) {
+            return null;
+        }
+        ksort($days);
+        $todayKey = array_key_last($days);
+        $today = $days[$todayKey];
+        ksort($today);
+        $prior = array_slice(array_diff_key($days, [$todayKey => 1]), -5, null, true);
+        $lastSlot = array_key_last($today);
+        $total = array_sum($today);
+
+        // The newest candle may still be forming: compare it pro-rata with the time elapsed
+        $nowTs ??= time();
+        $lastStart = strtotime($todayKey.' 00:00:00 UTC') - 19800 + 9 * 3600 + 15 * 60 + $lastSlot * 300;
+        $elapsed = max(0.15, min(1, ($nowTs - $lastStart) / 300));
+
+        $slotAvg = fn (int $s) => ($vals = array_values(array_filter(array_map(fn ($d) => $d[$s] ?? null, $prior), fn ($v) => $v !== null && $v > 0)))
+            ? array_sum($vals) / count($vals) : null;
+        $cumAvg = $prior ? array_sum(array_map(fn ($d) => array_sum(array_filter($d, fn ($s) => $s <= $lastSlot, ARRAY_FILTER_USE_KEY)), $prior)) / count($prior) : null;
+        $avgCur = $slotAvg($lastSlot);
+        $cur = (float) $today[$lastSlot];
+        $rvol = $cumAvg ? round($total / $cumAvg, 2) : null;
+        $r5 = $avgCur ? round($cur / ($avgCur * $elapsed), 2) : null;
+
+        $bars = [];
+        foreach (array_slice($today, -24, null, true) as $s => $v) {
+            $bars[] = [$s, round($v), $slotAvg($s) ? round($slotAvg($s)) : null];
+        }
+        $series = [];
+        foreach ($today as $s => $v) {
+            $series[] = [strtotime($todayKey.' 00:00:00 UTC') + 9 * 3600 + 15 * 60 + $s * 300, round($v)]; // IST-shifted epoch, like minis points
+        }
+
+        return [
+            'today' => round($total),
+            'cur5' => round($cur),
+            'cur5_avg' => $avgCur ? round($avgCur) : null,
+            'cur5_ratio' => $r5,
+            'forming' => $elapsed < 1,
+            'rvol' => $rvol,
+            'level' => $rvol === null ? null : ($rvol >= 1.5 ? 'very high' : ($rvol >= 1.1 ? 'high' : ($rvol >= 0.8 ? 'normal' : ($rvol >= 0.5 ? 'low' : 'very low')))),
+            'avg_day' => $prior ? round(array_sum(array_map('array_sum', $prior)) / count($prior)) : null,
+            'sessions' => count($prior),
+            'bars' => $bars,
+            'series' => $series,
+            'date' => $todayKey,
+        ];
+    }
+
     public function minis(): array
     {
         return Cache::remember('tw.minis', 60, function () {
@@ -328,7 +447,16 @@ class MarketDataService
             }
 
             return ['source' => $source, 'items' => $out];
-        });
+        }) + ['volumes' => $this->safeVolumes()];
+    }
+
+    private function safeVolumes(): array
+    {
+        try {
+            return $this->volumes();
+        } catch (Throwable) {
+            return [];
+        }
     }
 
     /**

@@ -5,7 +5,7 @@
     <div class="hidden min-w-0 flex-1 items-center gap-3 border-l border-slate-200 pl-4 dark:border-white/10 md:flex">
         @if ($quote)
             @php $qtext = $quote->text; $qauth = $quote->author; @endphp
-            <div class="tw-marquee min-w-0 flex-1 text-sm italic text-slate-600 dark:text-slate-300" x-data="marquee" title="{{ $qtext }}{{ $qauth ? ' — '.$qauth : '' }}">
+            <div class="tw-marquee min-w-0 text-sm italic text-slate-600 dark:text-slate-300" x-data="marquee" title="{{ $qtext }}{{ $qauth ? ' — '.$qauth : '' }}">
                 <div class="tw-marquee-track" :class="on && 'is-moving'" :style="on && `--tw-marquee-dur:${dur}s`">
                     @foreach ([0, 1] as $copy)
                         <span class="tw-marquee-item" @if ($copy) x-show="on" aria-hidden="true" @else x-ref="item" @endif>
@@ -15,20 +15,24 @@
                     @endforeach
                 </div>
             </div>
+            @include('dashboard._quote_help', ['quote' => $quote, 'align' => 'right'])
         @endif
-        <p class="hidden shrink-0 whitespace-nowrap text-sm font-semibold text-brand-700 dark:text-brand-300 lg:block">
+        <p class="ml-auto hidden shrink-0 whitespace-nowrap pl-3 text-sm font-semibold text-brand-700 dark:text-brand-300 lg:block">
             Have a nice trading day, {{ \Illuminate\Support\Str::words(auth()->user()->name, 1, '') }}!
         </p>
     </div>
 @endsection
 @section('content')
 @if ($quote)
-        <div class="tw-marquee -mt-2 mb-4 text-xs italic t-muted md:hidden" x-data="marquee">
+        <div class="-mt-2 mb-4 flex items-center gap-1.5 md:hidden">
+        <div class="tw-marquee min-w-0 flex-1 text-xs italic t-muted" x-data="marquee">
             <div class="tw-marquee-track" :class="on && 'is-moving'" :style="on && `--tw-marquee-dur:${dur}s`">
                 @foreach ([0, 1] as $copy)
                     <span class="tw-marquee-item" @if ($copy) x-show="on" aria-hidden="true" @else x-ref="item" @endif>&ldquo;{{ $quote->text }}&rdquo;@if ($quote->author) — {{ $quote->author }}@endif · <span class="not-italic font-semibold text-brand-700 dark:text-brand-300">Have a nice trading day!</span></span>
                 @endforeach
             </div>
+        </div>
+        @include('dashboard._quote_help', ['quote' => $quote, 'align' => 'right'])
         </div>
 @endif
 <div x-data="dashboard({
@@ -65,9 +69,9 @@
     {{-- ============ Headline tickers ============ --}}
     <section class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         @php $tickerHelp = [
-            'nifty' => ['Nifty 50', 'The benchmark index of 50 large NSE companies — the underlying for Nifty options. Shows last price and change from yesterday\'s close. The bar is today\'s range from low to high: the round dot is the current price, the dark tick is today\'s open and the grey tick is yesterday\'s close. Green tint and ↑ = up on the day, red tint and ↓ = down.'],
-            'banknifty' => ['Bank Nifty', 'Index of the most liquid bank stocks. Banks are about a third of Nifty, so Bank Nifty often leads Nifty\'s direction.'],
-            'nifty_fut' => ['Nifty Futures & premium', 'Current-month Nifty futures price. Premium = futures − spot. A rising premium suggests long build-up / bullish positioning; a shrinking or negative premium suggests shorts or weakness. The bar grows right (green) for a premium and left (red) for a discount.'],
+            'nifty' => ['Nifty 50', 'The benchmark index of 50 large NSE companies — the underlying for Nifty options. Shows last price and change from yesterday\'s close. The bar is today\'s range from low to high: the round dot is the current price, the dark tick is today\'s open and the grey tick is yesterday\'s close. Green tint and ↑ = up on the day, red tint and ↓ = down. An index has no traded volume of its own, so Tradingwise uses the current-month future (\'Fut vol\'). <br><br><b>Volume row:</b> the small bars are the latest 5-minute volumes (newest in blue; dashed line = usual volume at that time of day). <i>Vol</i> = traded volume today, <i>5m</i> = the current 5-minute candle, and the × figures compare them with the average of the last 5 sessions at the same time (1.0× = normal, 1.5× or more = unusually heavy). The five signal bars fill up as volume rises.'],
+            'banknifty' => ['Bank Nifty', 'Index of the most liquid bank stocks. Banks are about a third of Nifty, so Bank Nifty often leads Nifty\'s direction. An index has no traded volume of its own, so Tradingwise uses the current-month future (\'Fut vol\'). <br><br><b>Volume row:</b> the small bars are the latest 5-minute volumes (newest in blue; dashed line = usual volume at that time of day). <i>Vol</i> = traded volume today, <i>5m</i> = the current 5-minute candle, and the × figures compare them with the average of the last 5 sessions at the same time (1.0× = normal, 1.5× or more = unusually heavy). The five signal bars fill up as volume rises.'],
+            'nifty_fut' => ['Nifty Futures & premium', 'Current-month Nifty futures price. Premium = futures − spot. A rising premium suggests long build-up / bullish positioning; a shrinking or negative premium suggests shorts or weakness. The bar grows right (green) for a premium and left (red) for a discount. <br><br><b>Volume row:</b> the small bars are the latest 5-minute volumes (newest in blue; dashed line = usual volume at that time of day). <i>Vol</i> = traded volume today, <i>5m</i> = the current 5-minute candle, and the × figures compare them with the average of the last 5 sessions at the same time (1.0× = normal, 1.5× or more = unusually heavy). The five signal bars fill up as volume rises.'],
             'vix' => ['India VIX', 'The market\'s expected volatility for the next 30 days, from Nifty option prices. Low VIX (&lt;12) = cheap options, calm market. High VIX (&gt;20) = fear, wide swings — reduce position size. The gauge shows the zone: green calm, grey normal, amber elevated, red fear.'],
         ]; @endphp
         @foreach ([['nifty', 'NIFTY 50'], ['banknifty', 'BANK NIFTY'], ['nifty_fut', 'NIFTY FUT'], ['vix', 'INDIA VIX']] as [$k, $label])
@@ -98,7 +102,7 @@
                             <p class="num text-xs"><span :class="tone(q('{{ $k }}').ch)" x-text="signed(q('{{ $k }}').ch)"></span> <span class="font-semibold" :class="mood(q('{{ $k }}').chp).text" x-text="mood(q('{{ $k }}').chp).label"></span></p>
                             @if ($k === 'nifty_fut')
                                 {{-- Premium: diverging bar around zero --}}
-                                <div class="mt-2.5">
+                                <div class="mt-2">
                                     <div class="relative h-2 rounded-full bg-slate-100 dark:bg-white/10" role="img" :aria-label="'Futures premium ' + signed(snap.futures_premium)">
                                         <span class="absolute inset-y-[-3px] left-1/2 w-px bg-slate-400"></span>
                                         <span class="absolute inset-y-0 rounded-full transition-all duration-700"
@@ -108,10 +112,28 @@
                                     <p class="mt-1 flex justify-between text-[11px] t-muted"><span>Premium <span class="num font-semibold" :class="tone(snap.futures_premium)" x-text="signed(snap.futures_premium)"></span></span></p>
                                     <p class="truncate text-[10px] t-muted" x-text="premiumRead"></p>
                                 </div>
+                            {{-- Volume: today's total, current 5-min candle, and how both compare with the usual for this time of day --}}
+                            <template x-if="vol('{{ $k }}')">
+                                <div class="mt-1.5 flex items-center gap-1.5 border-t border-slate-100 pt-1.5 dark:border-white/5" x-data="{ get v() { return vol('{{ $k }}') } }"
+                                     :title="'Today ' + compact(v.today) + ' (' + ratio(v.rvol) + ' usual by now) · this 5-min ' + compact(v.cur5) + (v.cur5_avg ? ' vs usual ' + compact(v.cur5_avg) : '') + (v.basis === 'futures' ? ' · from the current-month future' : '')">
+                                    <div class="flex h-5 w-9 shrink-0 items-end gap-px" role="img" :aria-label="'Recent 5-minute volume bars, ' + volLevel(v).label">
+                                        <template x-for="(r, i) in volBars(v).rects" :key="i">
+                                            <span class="relative flex-1 rounded-[1px]" :style="`height:${r.pct}%`" :class="r.last ? 'bg-brand-600 dark:bg-brand-400' : 'bg-slate-300 dark:bg-slate-600'">
+                                                <span x-show="r.avg !== null" class="absolute inset-x-0 h-px bg-slate-600 dark:bg-slate-300" :style="`bottom:${r.avgRel}%`"></span>
+                                            </span>
+                                        </template>
+                                    </div>
+                                    <div class="min-w-0 flex-1 leading-tight">
+                                        <p class="num flex items-center justify-between gap-1 text-[10px]"><span class="truncate t-muted">Vol <span class="font-semibold text-slate-700 dark:text-slate-200" x-text="vshort(v.today)"></span></span>
+                                            <span class="flex shrink-0 items-center gap-0.5"><span class="flex items-end gap-px" aria-hidden="true"><template x-for="n in 5" :key="n"><span class="w-0.5 rounded-sm" :style="`height:${3 + n}px`" :class="n <= volLevel(v).seg ? volLevel(v).bar : 'bg-slate-200 dark:bg-white/10'"></span></template></span><span class="font-semibold" :class="volLevel(v).cls" x-text="ratio(v.rvol)"></span></span></p>
+                                        <p class="num flex justify-between gap-1 text-[10px] t-muted"><span class="truncate">5m <span class="font-semibold text-slate-700 dark:text-slate-200" x-text="vshort(v.cur5)"></span></span><span class="shrink-0 font-semibold" :class="v.cur5_ratio >= 1.5 ? 'text-brand-700 dark:text-brand-300' : ''" x-text="ratio(v.cur5_ratio)"></span></p>
+                                    </div>
+                                </div>
+                            </template>
                             @else
                                 {{-- Day range: where the price sits between today's low and high, with open and previous close --}}
                                 <template x-if="dayRange('{{ $k }}')">
-                                    <div class="mt-2.5" x-data="{ get r() { return dayRange('{{ $k }}') } }">
+                                    <div class="mt-2" x-data="{ get r() { return dayRange('{{ $k }}') } }">
                                         <div class="relative h-2 rounded-full bg-slate-100 dark:bg-white/10" role="img"
                                              :aria-label="'Day range: low ' + fmt(q('{{ $k }}').low) + ', high ' + fmt(q('{{ $k }}').high) + ', last ' + fmt(q('{{ $k }}').lp)">
                                             <span class="absolute inset-y-0 rounded-full opacity-40 transition-all duration-700" :class="mood(q('{{ $k }}').chp).bar" :style="`left:${r.low}%;width:${r.high - r.low}%`"></span>
@@ -124,6 +146,24 @@
                                            x-text="(r.inRange >= 75 ? 'Near day high' : r.inRange <= 25 ? 'Near day low' : 'Mid-range') + (r.fromOpen !== null ? ' · ' + signed(r.fromOpen, 0) + ' vs open' : '')"></p>
                                     </div>
                                 </template>
+                            {{-- Volume: today's total, current 5-min candle, and how both compare with the usual for this time of day --}}
+                            <template x-if="vol('{{ $k }}')">
+                                <div class="mt-1.5 flex items-center gap-1.5 border-t border-slate-100 pt-1.5 dark:border-white/5" x-data="{ get v() { return vol('{{ $k }}') } }"
+                                     :title="'Today ' + compact(v.today) + ' (' + ratio(v.rvol) + ' usual by now) · this 5-min ' + compact(v.cur5) + (v.cur5_avg ? ' vs usual ' + compact(v.cur5_avg) : '') + (v.basis === 'futures' ? ' · from the current-month future' : '')">
+                                    <div class="flex h-5 w-9 shrink-0 items-end gap-px" role="img" :aria-label="'Recent 5-minute volume bars, ' + volLevel(v).label">
+                                        <template x-for="(r, i) in volBars(v).rects" :key="i">
+                                            <span class="relative flex-1 rounded-[1px]" :style="`height:${r.pct}%`" :class="r.last ? 'bg-brand-600 dark:bg-brand-400' : 'bg-slate-300 dark:bg-slate-600'">
+                                                <span x-show="r.avg !== null" class="absolute inset-x-0 h-px bg-slate-600 dark:bg-slate-300" :style="`bottom:${r.avgRel}%`"></span>
+                                            </span>
+                                        </template>
+                                    </div>
+                                    <div class="min-w-0 flex-1 leading-tight">
+                                        <p class="num flex items-center justify-between gap-1 text-[10px]"><span class="truncate t-muted">Vol <span class="font-semibold text-slate-700 dark:text-slate-200" x-text="vshort(v.today)"></span></span>
+                                            <span class="flex shrink-0 items-center gap-0.5"><span class="flex items-end gap-px" aria-hidden="true"><template x-for="n in 5" :key="n"><span class="w-0.5 rounded-sm" :style="`height:${3 + n}px`" :class="n <= volLevel(v).seg ? volLevel(v).bar : 'bg-slate-200 dark:bg-white/10'"></span></template></span><span class="font-semibold" :class="volLevel(v).cls" x-text="ratio(v.rvol)"></span></span></p>
+                                        <p class="num flex justify-between gap-1 text-[10px] t-muted"><span class="truncate">5m <span class="font-semibold text-slate-700 dark:text-slate-200" x-text="vshort(v.cur5)"></span></span><span class="shrink-0 font-semibold" :class="v.cur5_ratio >= 1.5 ? 'text-brand-700 dark:text-brand-300' : ''" x-text="ratio(v.cur5_ratio)"></span></p>
+                                    </div>
+                                </div>
+                            </template>
                             @endif
                         @endif
                     </div>
@@ -162,7 +202,7 @@
 
     {{-- ============ Mini line charts: Bank Nifty, Sensex, top-5 heavyweights ============ --}}
     <p class="-mb-3 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider t-muted">Today's moves — Bank Nifty, Sensex &amp; top heavyweights
-        <x-help title="Intraday line charts" align="left">Each box plots today's 5-minute closing prices. The dashed line is today's opening price: a line above it (blue) means it has risen since the open, below it (red) means it has fallen since the open. The % badge is the change from yesterday's close. Hover to read the time and price.</x-help></p>
+        <x-help title="Intraday line charts" align="left">Each box plots today's 5-minute closing prices. The dashed line is today's opening price: a line above it (blue) means it has risen since the open, below it (red) means it has fallen since the open. The % badge is the change from yesterday's close. Hover to read the time, price and 5-minute volume. The faint bars along the bottom are today's 5-minute volumes (latest in blue); the tag in the corner shows today's volume and how it compares with the usual volume by this time (1.0× = normal, signal bars fill up as volume rises).</x-help></p>
     <section aria-label="Mini charts" class="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-1 scroll-thin xl:grid xl:grid-cols-7 xl:overflow-visible">
         <template x-for="m in (minis?.items || Array.from({length: 7}, (_, i) => ({ key: 'sk' + i })))" :key="m.key">
             <div class="card min-w-[168px] snap-start p-3 xl:min-w-0" x-data="{ hov: null }">
@@ -175,6 +215,11 @@
                 </div>
                 <template x-if="spark(m)">
                     <div class="relative mt-1">
+                        <div class="pointer-events-none absolute inset-x-0 top-0 h-14" aria-hidden="true">
+                            <template x-for="(b, i) in sparkVol(m, spark(m))" :key="i">
+                                <span class="absolute bottom-0" :style="`left:${b.left}%;width:${b.width}%;height:${b.pct}%`" :class="b.last ? 'bg-brand-500/70' : 'bg-slate-400/25 dark:bg-slate-500/30'"></span>
+                            </template>
+                        </div>
                         <svg viewBox="0 0 160 56" preserveAspectRatio="none" class="h-14 w-full overflow-visible" role="img"
                              :aria-label="m.label + ' intraday line chart, last ' + fmt(m.lp) + ', ' + pct(m.chp)"
                              @mousemove="hov = sparkHover($event, m, spark(m))" @mouseleave="hov = null">
@@ -184,6 +229,11 @@
                                   :class="spark(m).up ? 'stroke-blue-600 dark:stroke-blue-500' : 'stroke-red-600 dark:stroke-red-500'"/>
                             <line x-show="hov" :x1="hov?.x ?? 0" :x2="hov?.x ?? 0" y1="0" y2="56" stroke="currentColor" class="text-slate-400" stroke-width="1" vector-effect="non-scaling-stroke"/>
                         </svg>
+                        <span x-show="vol(m.key) && !hov" class="num pointer-events-none absolute left-0 top-0 flex items-center gap-1 rounded bg-white/80 px-1 text-[9px] leading-4 t-muted backdrop-blur-sm dark:bg-ink-800/80"
+                              :title="vol(m.key) ? 'Volume today ' + compact(vol(m.key).today) + ' · this 5-min ' + compact(vol(m.key).cur5) + ' · ' + ratio(vol(m.key).rvol) + ' of usual by now' : ''">
+                            <span class="flex items-end gap-px" aria-hidden="true"><template x-for="n in 5" :key="n"><span class="w-0.5 rounded-sm" :style="`height:${3 + n}px`" :class="n <= volLevel(vol(m.key)).seg ? volLevel(vol(m.key)).bar : 'bg-slate-200 dark:bg-white/10'"></span></template></span>
+                            <span x-text="'Vol ' + vshort(vol(m.key)?.today)"></span><span class="font-semibold" :class="volLevel(vol(m.key)).cls" x-text="ratio(vol(m.key)?.rvol)"></span>
+                        </span>
                         <span x-show="hov" class="pointer-events-none absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white dark:border-ink-800"
                               :class="spark(m).up ? 'bg-blue-600' : 'bg-red-600'" :style="hov && `left:${hov.x / 160 * 100}%;top:${hov.y / 56 * 100}%`"></span>
                         <p class="num mt-0.5 h-4 truncate text-[10px] t-muted" x-show="hov" x-text="hov?.text"></p>
@@ -681,7 +731,7 @@
     {{-- ============ Heavyweights + order flow ============ --}}
     <section class="grid gap-6 xl:grid-cols-2">
         <div class="card">
-            <div class="card-h"><h2 class="card-t flex items-center gap-1.5">Top 10 Nifty heavyweights <x-help title="Heavyweights" align="left">The ten largest Nifty stocks by index weight — together they make up over half the index, so they drive most of its moves. Index impact = approximate Nifty points each stock adds or removes today.</x-help></h2>
+            <div class="card-h"><h2 class="card-t flex items-center gap-1.5">Top 10 Nifty heavyweights <x-help title="Heavyweights" align="left">The ten largest Nifty stocks by index weight — together they make up over half the index, so they drive most of its moves. Index impact = approximate Nifty points each stock adds or removes today. Under each change: today's volume and how it compares with the stock's usual volume by this time of day (1.0× = normal).</x-help></h2>
                 <span class="text-[11px] t-muted">Net impact <span class="num font-bold" :class="tone(snap?.heavyweight_breadth?.points)" x-text="snap ? signed(snap.heavyweight_breadth.points, 1) + ' pts' : ''"></span></span></div>
             <table class="tbl">
                 <thead><tr><th>Stock</th><th class="text-right">LTP</th><th class="text-right">Change</th><th class="text-right">Weight</th><th class="w-1/4">Index impact</th></tr></thead>
@@ -690,7 +740,12 @@
                     <tr>
                         <td><p class="font-semibold" x-text="h.symbol"></p><p class="text-[11px] t-muted" x-text="h.name"></p></td>
                         <td class="num text-right" x-text="fmt(h.lp)"></td>
-                        <td class="text-right"><span :class="chip(h.chp)" x-text="pct(h.chp)"></span></td>
+                        <td class="text-right"><span :class="chip(h.chp)" x-text="pct(h.chp)"></span>
+                            <p x-show="vol('stk_' + h.symbol)" class="num mt-0.5 flex items-center justify-end gap-1 text-[10px] t-muted"
+                               :title="vol('stk_' + h.symbol) ? 'Volume today ' + compact(vol('stk_' + h.symbol).today) + ' · this 5-min ' + compact(vol('stk_' + h.symbol).cur5) + ' · ' + ratio(vol('stk_' + h.symbol).rvol) + ' of usual by now' : ''">
+                                <span class="flex items-end gap-px" aria-hidden="true"><template x-for="n in 5" :key="n"><span class="w-0.5 rounded-sm" :style="`height:${3 + n}px`" :class="n <= volLevel(vol('stk_' + h.symbol)).seg ? volLevel(vol('stk_' + h.symbol)).bar : 'bg-slate-200 dark:bg-white/10'"></span></template></span>
+                                <span x-text="'Vol ' + vshort(vol('stk_' + h.symbol)?.today)"></span><span class="font-semibold" :class="volLevel(vol('stk_' + h.symbol)).cls" x-text="ratio(vol('stk_' + h.symbol)?.rvol)"></span>
+                            </p></td>
                         <td class="num text-right text-xs t-muted" x-text="fmt(h.weight, 1) + '%'"></td>
                         <td>
                             <div class="flex items-center gap-2">

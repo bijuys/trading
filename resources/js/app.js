@@ -140,7 +140,16 @@ Alpine.data('dashboard', (cfg) => ({
         const line = 'M' + xy.map((q) => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' L');
         const area = line + ` L${xy[xy.length - 1][0].toFixed(1)},${h} L${xy[0][0].toFixed(1)},${h} Z`;
         const sinceOpen = base ? ((m.lp ?? vals[vals.length - 1]) - base) / base * 100 : (m.chp ?? 0);
-        return { line, area, xy, prevY: base ? Y(base) : null, up: sinceOpen >= 0, sinceOpen, w, h };
+        return { line, area, xy, prevY: base ? Y(base) : null, up: sinceOpen >= 0, sinceOpen, w, h, x0, x1 };
+    },
+    // Volume bars along the bottom of a mini chart (bottom ~30% of the box), aligned to the price line's time axis
+    sparkVol(m, g) {
+        const v = this.vol(m.key); if (!v || !g || !v.series?.length) return [];
+        const max = Math.max(...v.series.map((p) => p[1])) || 1, bw = 100 / 75 * 0.7, last = v.series.length - 1;
+        return v.series.map((p, i) => ({
+            left: (p[0] + 150 - g.x0) / (g.x1 - g.x0) * 100 - bw / 2, width: bw,
+            pct: Math.max(2, p[1] / max * 30), last: i === last,   // bars use the bottom 30% of the box
+        }));
     },
     sparkHover(e, m, g) {
         const box = e.currentTarget.getBoundingClientRect();
@@ -148,7 +157,8 @@ Alpine.data('dashboard', (cfg) => ({
         let best = 0; g.xy.forEach((q, i) => { if (Math.abs(q[0] - x) < Math.abs(g.xy[best][0] - x)) best = i; });
         const p = m.points[best];
         const t = new Date(p[0] * 1000).toISOString().slice(11, 16);
-        return { i: best, x: g.xy[best][0], y: g.xy[best][1], text: `${t}  ${fmt(p[1])}` };
+        const vp = (this.vol(m.key)?.series || []).find((q) => Math.abs(q[0] - p[0]) < 150);
+        return { i: best, x: g.xy[best][0], y: g.xy[best][1], text: `${t}  ${fmt(p[1])}` + (vp ? `  · vol ${compact(vp[1])}` : '') };
     },
 
     q(key) { return this.snap?.indices?.[key] || null; },
@@ -209,6 +219,31 @@ Alpine.data('dashboard', (cfg) => ({
         const d = (last - v) / v * 100;
         return { d, pos: this.clamp(50 + d / 0.6 * 50, 3, 97) };
     },
+    // ----- volume
+    vol(k) { return this.minis?.volumes?.[k] || null; },
+    volLevel(v) {
+        const r = v?.rvol; if (r === null || r === undefined) return { label: '', seg: 0, cls: 't-muted', bar: 'bg-slate-300' };
+        const seg = r >= 1.5 ? 5 : r >= 1.1 ? 4 : r >= 0.8 ? 3 : r >= 0.5 ? 2 : 1;
+        return { seg, label: ['', 'Very low vol', 'Low vol', 'Normal vol', 'High vol', 'Very high vol'][seg],
+            cls: seg >= 4 ? 'text-brand-700 dark:text-brand-300' : seg <= 2 ? 'text-slate-400 dark:text-slate-500' : 't-muted',
+            bar: seg >= 4 ? 'bg-brand-600 dark:bg-brand-400' : seg === 3 ? 'bg-slate-500 dark:bg-slate-400' : 'bg-slate-400 dark:bg-slate-500' };
+    },
+    // Tiny bar chart of today's last 5-minute volumes; dashed line = usual volume at that time
+    // (HTML bars: Alpine templates can't loop inside SVG). avg tick = usual volume for that 5-minute slot
+    volBars(v) {
+        const b = (v?.bars || []).slice(-12); if (!b.length) return null;
+        const max = Math.max(...b.map((x) => Math.max(x[1], x[2] || 0))) || 1;
+        return { rects: b.map((x, i) => {
+            const pct = Math.max(6, x[1] / max * 100);
+            return { pct, last: i === b.length - 1, avg: x[2], avgRel: x[2] ? Math.min(100, (x[2] / max * 100) / pct * 100) : 0 };
+        }) };
+    },
+    vshort(n) { // compact volume for tight spaces: 6.8Cr, 68L, 2.2K
+        if (n === null || n === undefined) return '—';
+        const a = Math.abs(n), f = (x) => (x >= 100 ? Math.round(x) : x >= 10 ? x.toFixed(0) : x.toFixed(1));
+        return a >= 1e7 ? f(a / 1e7) + 'Cr' : a >= 1e5 ? f(a / 1e5) + 'L' : a >= 1e3 ? f(a / 1e3) + 'K' : String(Math.round(a));
+    },
+    ratio(r) { return r === null || r === undefined ? '—' : (r >= 10 ? Math.round(r) : r.toFixed(1)) + '×'; },
     get hwSplit() {
         const b = this.snap?.heavyweight_breadth; if (!b) return null;
         const t = (b.advancing + b.declining) || 1; return { up: b.advancing / t * 100, ...b };

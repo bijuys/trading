@@ -338,12 +338,18 @@ class FyersClient
             return $override;
         }
 
+        return self::currentFuture('NIFTY', $now);
+    }
+
+    /** Current-month index future (NSE monthly expiry = last Tuesday), e.g. NSE:BANKNIFTY26DECFUT. */
+    public static function currentFuture(string $underlying, ?Carbon $now = null): string
+    {
         $now = ($now ?? now('Asia/Kolkata'))->copy();
         $expiry = $now->copy()->lastOfMonth(Carbon::TUESDAY)->setTime(15, 30);
         if ($now->gt($expiry)) {
             $now = $now->copy()->startOfMonth()->addMonth();
         }
 
-        return 'NSE:NIFTY'.$now->format('y').strtoupper($now->format('M')).'FUT';
+        return 'NSE:'.$underlying.$now->format('y').strtoupper($now->format('M')).'FUT';
     }
 }

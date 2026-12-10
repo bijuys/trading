@@ -36,11 +36,12 @@ class ContentController extends Controller
             ],
             'quotes' => [
                 'model' => Quote::class, 'title' => 'Trading quotes', 'singular' => 'quote',
-                'help' => 'One random active quote is shown at the top of the Nifty Dashboard on every page load. Leave the author empty for proverbs or unknown sources.',
+                'help' => 'One random active quote is shown at the top of the Nifty Dashboard on every page load. Leave the author empty for proverbs or unknown sources. The meaning appears when users tap the ? next to the quote.',
                 'order' => ['created_at', 'desc'],
                 'fields' => [
                     'text' => ['label' => 'Quote', 'type' => 'textarea', 'rules' => ['required', 'string', 'max:400']],
                     'author' => ['label' => 'Said by (optional)', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:120']],
+                    'meaning' => ['label' => 'Meaning for traders', 'type' => 'textarea', 'rules' => ['nullable', 'string', 'max:1000']],
                 ],
                 'cache' => null,
             ],

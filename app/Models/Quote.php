@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Quote extends Model
 {
-    protected $fillable = ['text', 'author', 'is_active'];
+    protected $fillable = ['text', 'author', 'meaning', 'is_active'];
 
     protected $casts = ['is_active' => 'boolean'];
 
