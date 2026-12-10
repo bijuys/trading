@@ -31,6 +31,9 @@ class OptionChainAnalyzer
             $byStrike[$k][$p.'oi'] = (float) ($o['oi'] ?? 0);
             $byStrike[$k][$p.'oich'] = (float) ($o['oich'] ?? 0);
             $byStrike[$k][$p.'ltp'] = (float) ($o['ltp'] ?? 0);
+            if (! empty($o['symbol'])) {
+                $byStrike[$k][$p.'symbol'] = (string) $o['symbol']; // lets the live pulse quote ATM options directly
+            }
         }
         ksort($byStrike, SORT_NUMERIC);
 

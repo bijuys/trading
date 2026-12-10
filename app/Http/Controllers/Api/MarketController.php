@@ -30,6 +30,11 @@ class MarketController extends Controller
         return $this->safe(fn () => $this->market->breadth() ?? ['unavailable' => true]);
     }
 
+    public function pulse()
+    {
+        return $this->safe(fn () => app(\App\Services\Market\MarketPulse::class)->build());
+    }
+
     public function minis()
     {
         return $this->safe(fn () => $this->market->minis());

@@ -47,6 +47,7 @@ Route::middleware(['auth', 'approved'])->group(function () {
         Route::get('/technicals', [MarketController::class, 'technicals'])->name('technicals');
         Route::get('/options', [MarketController::class, 'options'])->name('options');
         Route::get('/minis', [MarketController::class, 'minis'])->name('minis');
+        Route::get('/pulse', [MarketController::class, 'pulse'])->name('pulse');
         Route::get('/breadth', [MarketController::class, 'breadth'])->name('breadth');
         Route::get('/fii-dii', [MarketController::class, 'fiiDii'])->name('fiidii');
         Route::get('/news', [MarketController::class, 'news'])->name('news');

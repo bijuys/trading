@@ -67,12 +67,23 @@ class YahooClient
                 if ($lp <= 0) {
                     continue;
                 }
+                // Today's open: from the quote, else the first 5-minute candle of the session
+                $open = (float) ($meta['regularMarketOpen'] ?? 0);
+                if ($open <= 0) {
+                    foreach ($res->json('chart.result.0.indicators.quote.0.open') ?? [] as $o) {
+                        if ($o !== null) {
+                            $open = (float) $o;
+                            break;
+                        }
+                    }
+                }
                 $out[$s] = [
                     'symbol' => $s,
                     'lp' => round($lp, 4),
                     'ch' => round($lp - $prev, 4),
                     'chp' => $prev > 0 ? round(($lp - $prev) / $prev * 100, 2) : 0,
                     'prev_close' => $prev,
+                    'open' => $open,
                     'high' => (float) ($meta['regularMarketDayHigh'] ?? 0),
                     'low' => (float) ($meta['regularMarketDayLow'] ?? 0),
                     'delayed' => true,

@@ -26,8 +26,9 @@ class CommentaryService
         $o = $this->market->options();
         $lines = [];
 
-        $fmt = fn ($q) => $q ? sprintf('%s (%+.2f%%)', number_format($q['lp'], 2), $q['chp']) : 'n/a';
+        $fmt = fn ($q) => $q ? number_format($q['lp'], 2).(($q['chp'] ?? null) !== null ? sprintf(' (%+.2f%% from open)', $q['chp']) : '') : 'n/a';
         $lines[] = 'Time (IST): '.now('Asia/Kolkata')->format('d M Y H:i').' — '.$s['market']['label'].($s['delayed'] ? ' — data may be delayed' : '');
+        $lines[] = 'All % changes for Indian indices and stocks below are measured from today\'s opening price (not yesterday\'s close).';
         $lines[] = 'Nifty 50: '.$fmt($s['indices']['nifty'] ?? null).'; Bank Nifty: '.$fmt($s['indices']['banknifty'] ?? null).'; India VIX: '.$fmt($s['indices']['vix'] ?? null);
         if (isset($s['indices']['nifty_fut'])) {
             $lines[] = 'Nifty Futures: '.$fmt($s['indices']['nifty_fut']).', premium '.$s['futures_premium'];
@@ -148,8 +149,9 @@ class CommentaryService
         $snap = $this->market->snapshot();
         $opt = $this->market->options();
         $sum = $tech['summary'];
-        $prevClose = $snap['indices']['nifty']['prev_close'] ?? null;
-        $chp = $prevClose ? round(($c['close'] - $prevClose) / $prevClose * 100, 2) : ($snap['indices']['nifty']['chp'] ?? null);
+        // Today's position is measured from today's open
+        $dayOpen = $snap['indices']['nifty']['open'] ?? null;
+        $chp = $dayOpen ? round(($c['close'] - $dayOpen) / $dayOpen * 100, 2) : ($snap['indices']['nifty']['chp'] ?? null);
 
         [$bias, $text] = $this->ruleBased($c, $prev, $sum, $tech, $opt, $snap);
         $source = 'rules';
@@ -161,7 +163,7 @@ class CommentaryService
                     .'describing what the last 5-minute Nifty 50 candle and the indicators say: momentum, key levels to watch, '
                     .'and what would change the view. Be factual and neutral, no emojis, no buy/sell recommendations, no disclaimers.',
                     [['role' => 'user', 'content' => "Candle (IST {$candleTime->format('H:i')}-{$candleTime->copy()->addMinutes(5)->format('H:i')}): "
-                        ."O {$c['open']} H {$c['high']} L {$c['low']} C {$c['close']}. Previous close {$prev['close']}. Rule-based draft: {$text}\n\n"
+                        ."O {$c['open']} H {$c['high']} L {$c['low']} C {$c['close']}. Previous candle close {$prev['close']}. Day open {$dayOpen}; all % changes are measured from today's open, not yesterday's close. Rule-based draft: {$text}\n\n"
                         .$this->contextText()]],
                     300
                 );
@@ -252,7 +254,7 @@ class CommentaryService
             }
         }
         $vix = $snap['indices']['vix'] ?? null;
-        if ($vix && abs($vix['chp']) >= 3) {
+        if ($vix && ($vix['chp'] ?? null) !== null && abs($vix['chp']) >= 3) {
             $parts[] = sprintf('India VIX is %s %.1f%%, expect %s swings.', $vix['chp'] > 0 ? 'up' : 'down', abs($vix['chp']), $vix['chp'] > 0 ? 'wider' : 'calmer');
         }
 

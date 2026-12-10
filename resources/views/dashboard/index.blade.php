@@ -44,6 +44,7 @@
             fii: '{{ route('api.market.fiidii') }}',
             commentary: '{{ route('api.market.commentary') }}',
             minis: '{{ route('api.market.minis') }}',
+            pulse: '{{ route('api.market.pulse') }}',
             breadth: '{{ route('api.market.breadth') }}',
         }
     })" class="space-y-6">
@@ -69,10 +70,10 @@
     {{-- ============ Headline tickers ============ --}}
     <section class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         @php $tickerHelp = [
-            'nifty' => ['Nifty 50', 'The benchmark index of 50 large NSE companies — the underlying for Nifty options. Shows last price and change from yesterday\'s close. The bar is today\'s range from low to high: the round dot is the current price, the dark tick is today\'s open and the grey tick is yesterday\'s close. Green tint and ↑ = up on the day, red tint and ↓ = down. An index has no traded volume of its own, so Tradingwise uses the current-month future (\'Fut vol\'). <br><br><b>Volume row:</b> the small bars are the latest 5-minute volumes (newest in blue; dashed line = usual volume at that time of day). <i>Vol</i> = traded volume today, <i>5m</i> = the current 5-minute candle, and the × figures compare them with the average of the last 5 sessions at the same time (1.0× = normal, 1.5× or more = unusually heavy). The five signal bars fill up as volume rises.'],
-            'banknifty' => ['Bank Nifty', 'Index of the most liquid bank stocks. Banks are about a third of Nifty, so Bank Nifty often leads Nifty\'s direction. An index has no traded volume of its own, so Tradingwise uses the current-month future (\'Fut vol\'). <br><br><b>Volume row:</b> the small bars are the latest 5-minute volumes (newest in blue; dashed line = usual volume at that time of day). <i>Vol</i> = traded volume today, <i>5m</i> = the current 5-minute candle, and the × figures compare them with the average of the last 5 sessions at the same time (1.0× = normal, 1.5× or more = unusually heavy). The five signal bars fill up as volume rises.'],
-            'nifty_fut' => ['Nifty Futures & premium', 'Current-month Nifty futures price. Premium = futures − spot. A rising premium suggests long build-up / bullish positioning; a shrinking or negative premium suggests shorts or weakness. The bar grows right (green) for a premium and left (red) for a discount. <br><br><b>Volume row:</b> the small bars are the latest 5-minute volumes (newest in blue; dashed line = usual volume at that time of day). <i>Vol</i> = traded volume today, <i>5m</i> = the current 5-minute candle, and the × figures compare them with the average of the last 5 sessions at the same time (1.0× = normal, 1.5× or more = unusually heavy). The five signal bars fill up as volume rises.'],
-            'vix' => ['India VIX', 'The market\'s expected volatility for the next 30 days, from Nifty option prices. Low VIX (&lt;12) = cheap options, calm market. High VIX (&gt;20) = fear, wide swings — reduce position size. The gauge shows the zone: green calm, grey normal, amber elevated, red fear.'],
+            'nifty' => ['Nifty 50', 'The benchmark index of 50 large NSE companies — the underlying for Nifty options. Shows last price and the change since today\'s open (Tradingwise measures Indian indices and stocks from the open, not yesterday\'s close). The bar is today\'s range from low to high: the round dot is the current price and the dark tick is today\'s open. Green tint and ↑ = up on the day, red tint and ↓ = down. An index has no traded volume of its own, so Tradingwise uses the current-month future (\'Fut vol\'). <br><br><b>Volume row:</b> the small bars are the latest 5-minute volumes (newest in blue; dashed line = usual volume at that time of day). <i>Vol</i> = traded volume today, <i>5m</i> = the current 5-minute candle, and the × figures compare them with the average of the last 5 sessions at the same time (1.0× = normal, 1.5× or more = unusually heavy). The five signal bars fill up as volume rises.'],
+            'banknifty' => ['Bank Nifty', 'Index of the most liquid bank stocks. Banks are about a third of Nifty, so Bank Nifty often leads Nifty\'s direction. Same layout as Nifty 50: change since today\'s open, today\'s range bar with the open marked. An index has no traded volume of its own, so Tradingwise uses the current-month future (\'Fut vol\'). <br><br><b>Volume row:</b> the small bars are the latest 5-minute volumes (newest in blue; dashed line = usual volume at that time of day). <i>Vol</i> = traded volume today, <i>5m</i> = the current 5-minute candle, and the × figures compare them with the average of the last 5 sessions at the same time (1.0× = normal, 1.5× or more = unusually heavy). The five signal bars fill up as volume rises.'],
+            'nifty_fut' => ['Nifty Futures & premium', 'Current-month Nifty futures price; the change is measured from today\'s open. Premium = futures − spot. A rising premium suggests long build-up / bullish positioning; a shrinking or negative premium suggests shorts or weakness. The bar grows right (green) for a premium and left (red) for a discount. <br><br><b>Volume row:</b> the small bars are the latest 5-minute volumes (newest in blue; dashed line = usual volume at that time of day). <i>Vol</i> = traded volume today, <i>5m</i> = the current 5-minute candle, and the × figures compare them with the average of the last 5 sessions at the same time (1.0× = normal, 1.5× or more = unusually heavy). The five signal bars fill up as volume rises.'],
+            'vix' => ['India VIX', 'The market\'s expected volatility for the next 30 days, from Nifty option prices; the change is since today\'s open. Low VIX (&lt;12) = cheap options, calm market. High VIX (&gt;20) = fear, wide swings — reduce position size. The gauge shows the zone: green calm, grey normal, amber elevated, red fear.'],
         ]; @endphp
         @foreach ([['nifty', 'NIFTY 50'], ['banknifty', 'BANK NIFTY'], ['nifty_fut', 'NIFTY FUT'], ['vix', 'INDIA VIX']] as [$k, $label])
             <div class="card relative overflow-hidden p-4 transition-colors duration-500" :class="[flash['{{ $k }}'], {{ $k === 'vix' ? "''" : "mood(q('$k')?.chp).card" }}]">
@@ -131,13 +132,12 @@
                                 </div>
                             </template>
                             @else
-                                {{-- Day range: where the price sits between today's low and high, with open and previous close --}}
+                                {{-- Day range: where the price sits between today's low and high, with today's open --}}
                                 <template x-if="dayRange('{{ $k }}')">
                                     <div class="mt-2" x-data="{ get r() { return dayRange('{{ $k }}') } }">
                                         <div class="relative h-2 rounded-full bg-slate-100 dark:bg-white/10" role="img"
                                              :aria-label="'Day range: low ' + fmt(q('{{ $k }}').low) + ', high ' + fmt(q('{{ $k }}').high) + ', last ' + fmt(q('{{ $k }}').lp)">
                                             <span class="absolute inset-y-0 rounded-full opacity-40 transition-all duration-700" :class="mood(q('{{ $k }}').chp).bar" :style="`left:${r.low}%;width:${r.high - r.low}%`"></span>
-                                            <span x-show="r.prev !== null" class="absolute -top-1 h-4 w-0.5 -translate-x-1/2 rounded bg-slate-400 dark:bg-slate-500" :style="`left:${r.prev}%`" title="Previous close"></span>
                                             <span x-show="r.open !== null" class="absolute -top-1 h-4 w-0.5 -translate-x-1/2 rounded bg-slate-800 dark:bg-slate-200" :style="`left:${r.open}%`" title="Today's open"></span>
                                             <span class="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow transition-all duration-700 dark:border-ink-800" :class="mood(q('{{ $k }}').chp).bar" :style="`left:${r.lp}%`"></span>
                                         </div>
@@ -201,8 +201,10 @@
     </section>
 
     {{-- ============ Mini line charts: Bank Nifty, Sensex, top-5 heavyweights ============ --}}
+    @include('dashboard._pulse')
+
     <p class="-mb-3 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider t-muted">Today's moves — Bank Nifty, Sensex &amp; top heavyweights
-        <x-help title="Intraday line charts" align="left">Each box plots today's 5-minute closing prices. The dashed line is today's opening price: a line above it (blue) means it has risen since the open, below it (red) means it has fallen since the open. The % badge is the change from yesterday's close. Hover to read the time, price and 5-minute volume. The faint bars along the bottom are today's 5-minute volumes (latest in blue); the tag in the corner shows today's volume and how it compares with the usual volume by this time (1.0× = normal, signal bars fill up as volume rises).</x-help></p>
+        <x-help title="Intraday line charts" align="left">Each box plots today's 5-minute closing prices. The dashed line is today's opening price. Blue = the price is above today's open, red = below it. The ▲/▼ badge in the corner and the points at the bottom are the change since today's open, so they always agree with the line. All Indian indices and stocks on this dashboard are measured from today's open, not yesterday's close. Hover to read the time, price and 5-minute volume. The faint bars along the bottom are today's 5-minute volumes (latest in blue); the tag in the corner shows today's volume and how it compares with the usual volume by this time (1.0× = normal, signal bars fill up as volume rises).</x-help></p>
     <section aria-label="Mini charts" class="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-1 scroll-thin xl:grid xl:grid-cols-7 xl:overflow-visible">
         <template x-for="m in (minis?.items || Array.from({length: 7}, (_, i) => ({ key: 'sk' + i })))" :key="m.key">
             <div class="card min-w-[168px] snap-start p-3 xl:min-w-0" x-data="{ hov: null }">
@@ -211,7 +213,11 @@
                         <p class="truncate text-[11px] font-bold uppercase tracking-wider t-muted" :title="m.name || m.label" x-text="m.label || ''"></p>
                         <p class="num text-base font-bold leading-tight" x-text="m.lp != null ? fmt(m.lp) : ''"></p>
                     </div>
-                    <span x-show="m.chp != null" :class="chip(m.chp)" x-text="pct(m.chp)"></span>
+                    {{-- Badge = change since today's open, so it always agrees with the line colour and the dashed open line --}}
+                    <span x-show="spark(m) && m.open" class="num shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                          :class="spark(m)?.up ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300' : 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300'"
+                          :title="'Since today\'s open'" x-text="spark(m) ? (spark(m).sinceOpen >= 0 ? '▲' : '▼') + Math.abs(spark(m).sinceOpen).toFixed(2) + '%' : ''"></span>
+                    <span x-show="m.chp != null && !(spark(m) && m.open)" :class="chip(m.chp)" x-text="pct(m.chp)"></span>
                 </div>
                 <template x-if="spark(m)">
                     <div class="relative mt-1">
@@ -237,9 +243,9 @@
                         <span x-show="hov" class="pointer-events-none absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white dark:border-ink-800"
                               :class="spark(m).up ? 'bg-blue-600' : 'bg-red-600'" :style="hov && `left:${hov.x / 160 * 100}%;top:${hov.y / 56 * 100}%`"></span>
                         <p class="num mt-0.5 h-4 truncate text-[10px] t-muted" x-show="hov" x-text="hov?.text"></p>
-                        <p class="num mt-0.5 h-4 truncate text-[10px] t-muted" x-show="!hov && (m.open || m.prev_close)">
-                            <span x-text="m.open ? 'Open ' + fmt(m.open, m.open >= 1000 ? 0 : 2) : 'Prev close ' + fmt(m.prev_close)"></span>
-                            <span x-show="m.open" class="font-semibold" :class="spark(m).up ? 'text-blue-600 dark:text-blue-400' : 'text-red-600 dark:text-red-400'" x-text="' ' + (spark(m).sinceOpen >= 0 ? '▲' : '▼') + Math.abs(spark(m).sinceOpen).toFixed(2) + '%'"></span>
+                        <p class="num mt-0.5 flex h-4 justify-between gap-1 whitespace-nowrap text-[10px] tracking-tight t-muted" x-show="!hov && m.open">
+                            <span x-text="'Open ' + fmt(m.open, m.open >= 1000 ? 0 : 2)"></span>
+                            <span class="font-semibold" :class="spark(m).up ? 'text-blue-600 dark:text-blue-400' : 'text-red-600 dark:text-red-400'" :title="'Points since today\'s open'" x-text="m.lp != null ? signed(m.lp - m.open, m.open >= 1000 ? 0 : 2) + ' pts' : ''"></span>
                         </p>
                     </div>
                 </template>
@@ -456,7 +462,7 @@
         <div class="card">
             <div class="card-h">
                 <h2 class="card-t flex items-center gap-1.5">Nifty 50 market breadth
-                    <x-help title="Market breadth" align="left">How many of the 50 Nifty stocks are rising vs falling. A rally where most stocks rise (strong breadth) is healthier than one carried by a few heavyweights. If Nifty is up but decliners outnumber advancers, the move is narrow and can reverse easily.</x-help>
+                    <x-help title="Market breadth" align="left">How many of the 50 Nifty stocks are above vs below today\'s opening price. A rally where most stocks rise (strong breadth) is healthier than one carried by a few heavyweights. If Nifty is up but decliners outnumber advancers, the move is narrow and can reverse easily.</x-help>
                 </h2>
                 <span class="text-[11px] t-muted" x-text="breadth ? breadth.updated_at : ''"></span>
             </div>
@@ -518,7 +524,7 @@
         <div class="card xl:col-span-2" x-data="heatmap()">
             <div class="card-h flex-wrap">
                 <h2 class="card-t flex items-center gap-1.5">Sector heatmap — Nifty 50
-                    <x-help title="Sector heatmap" align="left">Each tile is one Nifty 50 stock, grouped by sector. Tile size = its weight in the index (bigger moves Nifty more). Colour = today's % change: blue up, red down, grey flat — stronger colour = bigger move (capped at ±3%). Hover a tile for details.</x-help>
+                    <x-help title="Sector heatmap" align="left">Each tile is one Nifty 50 stock, grouped by sector. Tile size = its weight in the index (bigger moves Nifty more). Colour = % change since today's open: blue up, red down, grey flat — stronger colour = bigger move (capped at ±3%). Hover a tile for details.</x-help>
                 </h2>
                 <div class="flex items-center gap-3">
                     <div class="hidden items-center gap-1 text-[10px] t-muted sm:flex" aria-hidden="true">
@@ -731,7 +737,7 @@
     {{-- ============ Heavyweights + order flow ============ --}}
     <section class="grid gap-6 xl:grid-cols-2">
         <div class="card">
-            <div class="card-h"><h2 class="card-t flex items-center gap-1.5">Top 10 Nifty heavyweights <x-help title="Heavyweights" align="left">The ten largest Nifty stocks by index weight — together they make up over half the index, so they drive most of its moves. Index impact = approximate Nifty points each stock adds or removes today. Under each change: today's volume and how it compares with the stock's usual volume by this time of day (1.0× = normal).</x-help></h2>
+            <div class="card-h"><h2 class="card-t flex items-center gap-1.5">Top 10 Nifty heavyweights <x-help title="Heavyweights" align="left">The ten largest Nifty stocks by index weight — together they make up over half the index, so they drive most of its moves. Change = since today's open. Index impact = approximate Nifty points each stock has added or removed since the open. Under each change: today's volume and how it compares with the stock's usual volume by this time of day (1.0× = normal).</x-help></h2>
                 <span class="text-[11px] t-muted">Net impact <span class="num font-bold" :class="tone(snap?.heavyweight_breadth?.points)" x-text="snap ? signed(snap.heavyweight_breadth.points, 1) + ' pts' : ''"></span></span></div>
             <table class="tbl">
                 <thead><tr><th>Stock</th><th class="text-right">LTP</th><th class="text-right">Change</th><th class="text-right">Weight</th><th class="w-1/4">Index impact</th></tr></thead>

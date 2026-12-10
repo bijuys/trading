@@ -70,7 +70,7 @@ Alpine.data('theme', () => ({
 
 // ---------------------------------------------------------------- dashboard data
 Alpine.data('dashboard', (cfg) => ({
-    snap: null, opt: null, tech: null, news: [], fii: null, comments: [], commentaryState: null, minis: null, breadth: null,
+    snap: null, opt: null, tech: null, news: [], fii: null, comments: [], commentaryState: null, minis: null, breadth: null, pulse: null,
     err: { snap: null, opt: null, news: null, fii: null, breadth: null },
     newsTab: 'all', flash: {}, prev: {},
     ...window.tw,
@@ -82,6 +82,7 @@ Alpine.data('dashboard', (cfg) => ({
         every(1_800_000, () => this.loadFii());
         every(30_000, () => this.loadCommentary());
         every(60_000, () => this.loadMinis());
+        every(15_000, () => this.loadPulse());
         every(Math.max(15, cfg.refresh) * 1000, () => this.loadBreadth());
         window.addEventListener('tw-tech', (e) => { this.tech = e.detail; });
     },
@@ -119,6 +120,21 @@ Alpine.data('dashboard', (cfg) => ({
     async loadBreadth() {
         try { const b = await api(cfg.urls.breadth); this.breadth = b?.unavailable ? null : b; this.err.breadth = b?.unavailable ? 'Breadth data unavailable right now.' : null; } catch (e) { this.err.breadth = e.message; }
     },
+    async loadPulse() {
+        try { this.pulse = await api(cfg.urls.pulse); } catch (e) { /* keep last */ }
+    },
+    // colour set for a pulse read
+    ps(st) {
+        return {
+            bull: { chip: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200', edge: 'border-l-emerald-500', text: 't-up', label: 'Bullish' },
+            bear: { chip: 'bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-200', edge: 'border-l-red-500', text: 't-down', label: 'Bearish' },
+            warn: { chip: 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200', edge: 'border-l-amber-500', text: 'text-amber-700 dark:text-amber-300', label: 'Watch' },
+            neutral: { chip: 'bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-300', edge: 'border-l-slate-300 dark:border-l-slate-600', text: 't-muted', label: 'Neutral' },
+            na: { chip: 'bg-slate-100 text-slate-400 dark:bg-white/5 dark:text-slate-500', edge: 'border-l-slate-200 dark:border-l-white/10', text: 't-muted', label: 'n/a' },
+        }[st || 'na'];
+    },
+    pct1(v) { return v === null || v === undefined ? '—' : (v > 0 ? '+' : '') + v.toFixed(1) + '%'; },
+
     async loadMinis() {
         try { this.minis = await api(cfg.urls.minis); } catch (e) { /* keep last */ }
     },
@@ -127,7 +143,7 @@ Alpine.data('dashboard', (cfg) => ({
     spark(m, w = 160, h = 56) {
         const pts = m.points || []; if (pts.length < 2) return null;
         const vals = pts.map((p) => p[1]);
-        const base = m.open || m.prev_close || null;
+        const base = m.open || pts[0][1]; // today's open (first candle if the open isn't reported)
         let lo = Math.min(...vals), hi = Math.max(...vals);
         if (base) { lo = Math.min(lo, base); hi = Math.max(hi, base); }
         const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
@@ -177,12 +193,12 @@ Alpine.data('dashboard', (cfg) => ({
             text: t[2] === 'up' ? 't-up' : t[2] === 'down' ? 't-down' : 't-muted',
         };
     },
-    // Where today's price, open and previous close sit inside the day's range (0–100 %)
+    // Where today's price and open sit inside today's low–high range (0–100 %)
     dayRange(k) {
         const q = this.q(k); if (!q || !q.high || !q.low) return null;
-        const lo = Math.min(q.low, q.prev_close || q.low), hi = Math.max(q.high, q.prev_close || q.high), span = hi - lo || 1;
+        const lo = q.low, hi = q.high, span = hi - lo || 1;
         const P = (v) => this.clamp((v - lo) / span * 100);
-        return { lp: P(q.lp), open: q.open ? P(q.open) : null, prev: q.prev_close ? P(q.prev_close) : null, low: P(q.low), high: P(q.high),
+        return { lp: P(q.lp), open: q.open ? P(q.open) : null, low: 0, high: 100,
             fromOpen: q.open ? q.lp - q.open : null, inRange: this.clamp((q.lp - q.low) / ((q.high - q.low) || 1) * 100) };
     },
     // Semicircle gauge needle angle (-90 = left end, +90 = right end)

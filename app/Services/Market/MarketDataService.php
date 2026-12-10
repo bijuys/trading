@@ -83,6 +83,23 @@ class MarketDataService
         return Cache::remember('tw.snapshot', $ttl, fn () => $this->buildSnapshot());
     }
 
+    /**
+     * Indian indices and stocks: today's position is measured from today's opening price, never yesterday's close.
+     * Rewrites ch / chp to be relative to the open.
+     */
+    public static function fromOpen(?array $q): ?array
+    {
+        if (! $q || ! isset($q['lp'])) {
+            return $q;
+        }
+        $open = (float) ($q['open'] ?? 0);
+        // No open yet (pre-open) → no change shown, rather than falling back to yesterday's close
+        $q['ch'] = $open > 0 ? round($q['lp'] - $open, 4) : null;
+        $q['chp'] = $open > 0 ? round(($q['lp'] - $open) / $open * 100, 2) : null;
+
+        return $q;
+    }
+
     private function buildSnapshot(): array
     {
         $errors = [];
@@ -154,6 +171,10 @@ class MarketDataService
                 $indices[$k] = $quote;
             }
         }
+
+        // Indian instruments: change since today's open
+        $indices = array_map([self::class, 'fromOpen'], $indices);
+        $stocks = array_map([self::class, 'fromOpen'], $stocks);
 
         $nifty = $indices['nifty']['lp'] ?? null;
 
@@ -255,6 +276,9 @@ class MarketDataService
 
         return [
             'symbol' => $futSymbol,
+            'ltp' => $ltp ?: null,
+            'oi' => isset($d['oi']) ? (float) $d['oi'] : null,
+            'volume' => $vol ?: null,
             'total_buy_qty' => $buy,
             'total_sell_qty' => $sell,
             'buy_pct' => $total > 0 ? round($buy / $total * 100, 1) : null,
@@ -438,7 +462,8 @@ class MarketDataService
                     'label' => $it['label'],
                     'name' => $it['name'] ?? null,
                     'lp' => $d['lp'] ?? null,
-                    'chp' => ($d && $prev > 0) ? round(($d['lp'] - $prev) / $prev * 100, 2) : null,
+                    // change since today's open (Indian indices / stocks are never compared with yesterday's close)
+                    'chp' => ($d && ($o = ($d['open'] ?? 0) > 0 ? $d['open'] : ($d['points'][0][1] ?? 0)) > 0) ? round(($d['lp'] - $o) / $o * 100, 2) : null,
                     'prev_close' => $prev ?: null,
                     'open' => ($d['open'] ?? 0) > 0 ? round($d['open'], 2) : ($d['points'][0][1] ?? null),
                     // IST-shifted epoch seconds for display
@@ -504,8 +529,8 @@ class MarketDataService
             $totalW = max(0.01, $members->whereIn('symbol', array_keys($quotes))->sum('weight'));
             $stocks = [];
             foreach ($members as $m) {
-                $q = $quotes[$m->symbol] ?? null;
-                if (! $q) {
+                $q = self::fromOpen($quotes[$m->symbol] ?? null);
+                if (! $q || $q['chp'] === null) {
                     continue;
                 }
                 $w = $m->weight / $totalW * 100; // normalised to the stocks we have prices for
@@ -762,6 +787,8 @@ class MarketDataService
                 return $l;
             }, Indicators::trendlines($recent)),
             'pivots' => $pivots,
+            // today's Nifty futures 5-minute candles (IST-shifted) — real volume for the live pulse
+            'fut_today' => array_map(fn ($f) => [$f[0] + 19800, round($f[1], 2), round($f[2], 2), round($f[3], 2), round($f[4], 2), (float) $f[5]], $todayFut),
             'summary' => [
                 'last' => round($last[4], 2),
                 'rsi' => $lastRsi,
