@@ -4,10 +4,17 @@
     {{-- Random trading quote + greeting, same line as the page title --}}
     <div class="hidden min-w-0 flex-1 items-center gap-3 border-l border-slate-200 pl-4 dark:border-white/10 md:flex">
         @if ($quote)
-            <p class="min-w-0 truncate text-sm italic text-slate-600 dark:text-slate-300" title="{{ $quote->text }}{{ $quote->author ? ' — '.$quote->author : '' }}">
-                <span class="font-serif text-lg not-italic leading-none text-brand-600 dark:text-brand-400">&ldquo;</span>{{ $quote->text }}<span class="font-serif text-lg not-italic leading-none text-brand-600 dark:text-brand-400">&rdquo;</span>
-                @if ($quote->author)<span class="not-italic text-slate-400"> — {{ $quote->author }}</span>@endif
-            </p>
+            @php $qtext = $quote->text; $qauth = $quote->author; @endphp
+            <div class="tw-marquee min-w-0 flex-1 text-sm italic text-slate-600 dark:text-slate-300" x-data="marquee" title="{{ $qtext }}{{ $qauth ? ' — '.$qauth : '' }}">
+                <div class="tw-marquee-track" :class="on && 'is-moving'" :style="on && `--tw-marquee-dur:${dur}s`">
+                    @foreach ([0, 1] as $copy)
+                        <span class="tw-marquee-item" @if ($copy) x-show="on" aria-hidden="true" @else x-ref="item" @endif>
+                            <span class="font-serif text-lg not-italic leading-none text-brand-600 dark:text-brand-400">&ldquo;</span>{{ $qtext }}<span class="font-serif text-lg not-italic leading-none text-brand-600 dark:text-brand-400">&rdquo;</span>
+                            @if ($qauth)<span class="not-italic text-slate-400"> — {{ $qauth }}</span>@endif
+                        </span>
+                    @endforeach
+                </div>
+            </div>
         @endif
         <p class="hidden shrink-0 whitespace-nowrap text-sm font-semibold text-brand-700 dark:text-brand-300 lg:block">
             Have a nice trading day, {{ \Illuminate\Support\Str::words(auth()->user()->name, 1, '') }}!
@@ -16,7 +23,13 @@
 @endsection
 @section('content')
 @if ($quote)
-        <p class="-mt-2 mb-4 text-xs italic t-muted md:hidden">&ldquo;{{ $quote->text }}&rdquo;@if ($quote->author) — {{ $quote->author }}@endif · <span class="not-italic font-semibold text-brand-700 dark:text-brand-300">Have a nice trading day!</span></p>
+        <div class="tw-marquee -mt-2 mb-4 text-xs italic t-muted md:hidden" x-data="marquee">
+            <div class="tw-marquee-track" :class="on && 'is-moving'" :style="on && `--tw-marquee-dur:${dur}s`">
+                @foreach ([0, 1] as $copy)
+                    <span class="tw-marquee-item" @if ($copy) x-show="on" aria-hidden="true" @else x-ref="item" @endif>&ldquo;{{ $quote->text }}&rdquo;@if ($quote->author) — {{ $quote->author }}@endif · <span class="not-italic font-semibold text-brand-700 dark:text-brand-300">Have a nice trading day!</span></span>
+                @endforeach
+            </div>
+        </div>
 @endif
 <div x-data="dashboard({
         refresh: {{ $refresh }},
@@ -52,49 +65,94 @@
     {{-- ============ Headline tickers ============ --}}
     <section class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         @php $tickerHelp = [
-            'nifty' => ['Nifty 50', 'The benchmark index of 50 large NSE companies — the underlying for Nifty options. Shows last price, change from yesterday\'s close and today\'s high / low.'],
+            'nifty' => ['Nifty 50', 'The benchmark index of 50 large NSE companies — the underlying for Nifty options. Shows last price and change from yesterday\'s close. The bar is today\'s range from low to high: the round dot is the current price, the dark tick is today\'s open and the grey tick is yesterday\'s close. Green tint and ↑ = up on the day, red tint and ↓ = down.'],
             'banknifty' => ['Bank Nifty', 'Index of the most liquid bank stocks. Banks are about a third of Nifty, so Bank Nifty often leads Nifty\'s direction.'],
-            'nifty_fut' => ['Nifty Futures & premium', 'Current-month Nifty futures price. Premium = futures − spot. A rising premium suggests long build-up / bullish positioning; a shrinking or negative premium suggests shorts or weakness.'],
-            'vix' => ['India VIX', 'The market\'s expected volatility for the next 30 days, from Nifty option prices. Low VIX (&lt;12) = cheap options, calm market. High VIX (&gt;20) = fear, wide swings — reduce position size.'],
+            'nifty_fut' => ['Nifty Futures & premium', 'Current-month Nifty futures price. Premium = futures − spot. A rising premium suggests long build-up / bullish positioning; a shrinking or negative premium suggests shorts or weakness. The bar grows right (green) for a premium and left (red) for a discount.'],
+            'vix' => ['India VIX', 'The market\'s expected volatility for the next 30 days, from Nifty option prices. Low VIX (&lt;12) = cheap options, calm market. High VIX (&gt;20) = fear, wide swings — reduce position size. The gauge shows the zone: green calm, grey normal, amber elevated, red fear.'],
         ]; @endphp
         @foreach ([['nifty', 'NIFTY 50'], ['banknifty', 'BANK NIFTY'], ['nifty_fut', 'NIFTY FUT'], ['vix', 'INDIA VIX']] as [$k, $label])
-            <div class="card p-4" :class="flash['{{ $k }}']">
-                <div class="flex items-center justify-between">
+            <div class="card relative overflow-hidden p-4 transition-colors duration-500" :class="[flash['{{ $k }}'], {{ $k === 'vix' ? "''" : "mood(q('$k')?.chp).card" }}]">
+                <span class="absolute inset-x-0 top-0 h-1 transition-colors duration-500"
+                      :class="{{ $k === 'vix' ? "q('vix') ? (q('vix').lp >= 20 ? 'bg-red-500' : q('vix').lp >= 16 ? 'bg-amber-500' : q('vix').lp >= 12 ? 'bg-slate-400' : 'bg-emerald-500') : 'bg-slate-200 dark:bg-white/10'" : "mood(q('$k')?.chp).bar" }}"></span>
+                <div class="flex items-center justify-between gap-1">
                     <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">{{ $label }} <x-help :title="$tickerHelp[$k][0]" :align="$loop->index >= 2 ? 'right' : 'left'">{!! $tickerHelp[$k][1] !!}</x-help></p>
                     <span :class="chip(q('{{ $k }}')?.chp)" x-text="pct(q('{{ $k }}')?.chp)"></span>
                 </div>
                 <template x-if="q('{{ $k }}')">
                     <div>
-                        <p class="num mt-2 text-2xl font-bold tracking-tight" x-text="fmt(q('{{ $k }}').lp)"></p>
-                        <p class="num mt-0.5 text-xs" :class="tone(q('{{ $k }}').ch)" x-text="signed(q('{{ $k }}').ch)"></p>
-                        @if ($k === 'nifty_fut')
-                            <p class="mt-1 text-[11px] t-muted">Premium <span class="num font-semibold" :class="tone(snap.futures_premium)" x-text="signed(snap.futures_premium)"></span></p>
-                        @elseif ($k === 'vix')
-                            <p class="mt-1 truncate text-[11px] t-muted" x-text="vixMood"></p>
+                        @if ($k === 'vix')
+                            <div class="mt-1 flex items-end justify-between gap-2">
+                                <div>
+                                    <p class="num text-2xl font-bold tracking-tight" x-text="fmt(q('vix').lp)"></p>
+                                    <p class="num text-xs" :class="q('vix').ch > 0 ? 't-down' : q('vix').ch < 0 ? 't-up' : 't-muted'" x-text="signed(q('vix').ch)"></p>
+                                </div>
+                                <x-gauge :min="8" :max="32" value="q('vix')?.lp" size="h-11" label="India VIX gauge"
+                                         :zones="[[8, 12, 'stroke-emerald-500'], [12, 16, 'stroke-slate-300 dark:stroke-slate-600'], [16, 20, 'stroke-amber-500'], [20, 32, 'stroke-red-500']]"/>
+                            </div>
+                            <p class="mt-1.5 truncate text-[11px] font-semibold" :class="q('vix').lp >= 20 ? 't-down' : q('vix').lp >= 16 ? 'text-amber-600 dark:text-amber-400' : q('vix').lp < 12 ? 't-up' : 't-muted'" x-text="vixMood"></p>
                         @else
-                            <p class="mt-1 text-[11px] t-muted">H <span class="num" x-text="fmt(q('{{ $k }}').high)"></span> · L <span class="num" x-text="fmt(q('{{ $k }}').low)"></span></p>
+                            <div class="mt-1 flex items-baseline gap-2">
+                                <span class="text-xl font-bold leading-none transition-colors" :class="mood(q('{{ $k }}').chp).text" x-text="mood(q('{{ $k }}').chp).arrow" aria-hidden="true"></span>
+                                <p class="num text-xl font-bold tracking-tight sm:text-2xl" x-text="fmt(q('{{ $k }}').lp)"></p>
+                            </div>
+                            <p class="num text-xs"><span :class="tone(q('{{ $k }}').ch)" x-text="signed(q('{{ $k }}').ch)"></span> <span class="font-semibold" :class="mood(q('{{ $k }}').chp).text" x-text="mood(q('{{ $k }}').chp).label"></span></p>
+                            @if ($k === 'nifty_fut')
+                                {{-- Premium: diverging bar around zero --}}
+                                <div class="mt-2.5">
+                                    <div class="relative h-2 rounded-full bg-slate-100 dark:bg-white/10" role="img" :aria-label="'Futures premium ' + signed(snap.futures_premium)">
+                                        <span class="absolute inset-y-[-3px] left-1/2 w-px bg-slate-400"></span>
+                                        <span class="absolute inset-y-0 rounded-full transition-all duration-700"
+                                              :class="(snap.futures_premium ?? 0) >= 0 ? 'bg-emerald-500' : 'bg-red-500'"
+                                              :style="(snap.futures_premium ?? 0) >= 0 ? `left:50%;width:${premiumPos - 50}%` : `left:${premiumPos}%;width:${50 - premiumPos}%`"></span>
+                                    </div>
+                                    <p class="mt-1 flex justify-between text-[11px] t-muted"><span>Premium <span class="num font-semibold" :class="tone(snap.futures_premium)" x-text="signed(snap.futures_premium)"></span></span></p>
+                                    <p class="truncate text-[10px] t-muted" x-text="premiumRead"></p>
+                                </div>
+                            @else
+                                {{-- Day range: where the price sits between today's low and high, with open and previous close --}}
+                                <template x-if="dayRange('{{ $k }}')">
+                                    <div class="mt-2.5" x-data="{ get r() { return dayRange('{{ $k }}') } }">
+                                        <div class="relative h-2 rounded-full bg-slate-100 dark:bg-white/10" role="img"
+                                             :aria-label="'Day range: low ' + fmt(q('{{ $k }}').low) + ', high ' + fmt(q('{{ $k }}').high) + ', last ' + fmt(q('{{ $k }}').lp)">
+                                            <span class="absolute inset-y-0 rounded-full opacity-40 transition-all duration-700" :class="mood(q('{{ $k }}').chp).bar" :style="`left:${r.low}%;width:${r.high - r.low}%`"></span>
+                                            <span x-show="r.prev !== null" class="absolute -top-1 h-4 w-0.5 -translate-x-1/2 rounded bg-slate-400 dark:bg-slate-500" :style="`left:${r.prev}%`" title="Previous close"></span>
+                                            <span x-show="r.open !== null" class="absolute -top-1 h-4 w-0.5 -translate-x-1/2 rounded bg-slate-800 dark:bg-slate-200" :style="`left:${r.open}%`" title="Today's open"></span>
+                                            <span class="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow transition-all duration-700 dark:border-ink-800" :class="mood(q('{{ $k }}').chp).bar" :style="`left:${r.lp}%`"></span>
+                                        </div>
+                                        <p class="num mt-1 flex justify-between text-[10px] t-muted"><span x-text="'L ' + fmt(q('{{ $k }}').low, 0)"></span><span x-text="'H ' + fmt(q('{{ $k }}').high, 0)"></span></p>
+                                        <p class="truncate text-[10px] font-semibold" :class="r.inRange >= 75 ? 't-up' : r.inRange <= 25 ? 't-down' : 't-muted'"
+                                           x-text="(r.inRange >= 75 ? 'Near day high' : r.inRange <= 25 ? 'Near day low' : 'Mid-range') + (r.fromOpen !== null ? ' · ' + signed(r.fromOpen, 0) + ' vs open' : '')"></p>
+                                    </div>
+                                </template>
+                            @endif
                         @endif
                     </div>
                 </template>
                 <template x-if="!q('{{ $k }}')">
-                    <div class="mt-3 space-y-2"><div class="skeleton h-6 w-28"></div><div class="skeleton h-3 w-16"></div>
+                    <div class="mt-3 space-y-2"><div class="skeleton h-6 w-28"></div><div class="skeleton h-2 w-full"></div><div class="skeleton h-3 w-16"></div>
                         @if ($k === 'nifty_fut')<p x-show="snap" class="text-[11px] t-muted">Needs Fyers feed</p>@endif
                     </div>
                 </template>
             </div>
         @endforeach
         @foreach ([['crude', 'CRUDE OIL', '$'], ['usdinr', 'USD / INR', '₹']] as [$k, $label, $cur])
-            <div class="card p-4">
+            <div class="card relative overflow-hidden p-4">
+                <span class="absolute inset-x-0 top-0 h-1 transition-colors duration-500" :class="macroImpact('{{ $k }}') ? (macroImpact('{{ $k }}').cls === 'chip-down' ? 'bg-red-500' : macroImpact('{{ $k }}').cls === 'chip-up' ? 'bg-emerald-500' : 'bg-slate-400') : 'bg-slate-200 dark:bg-white/10'"></span>
                 <div class="flex items-center justify-between">
                     <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">{{ $label }}
-                        <x-help :title="$label" align="right">{{ $k === 'crude' ? 'International crude oil (WTI futures, US$). India imports most of its oil, so rising crude raises inflation and import costs — usually negative for Nifty, especially paints, airlines and OMCs.' : 'Rupees per US dollar. A rising number = weaker rupee, which often comes with foreign (FII) selling; a stronger rupee usually supports Indian equities.' }}</x-help></p>
+                        <x-help :title="$label" align="right">{{ $k === 'crude' ? 'International crude oil (WTI futures, US$). India imports most of its oil, so rising crude raises inflation and import costs — usually negative for Nifty, especially paints, airlines and OMCs.' : 'Rupees per US dollar. A rising number = weaker rupee, which often comes with foreign (FII) selling; a stronger rupee usually supports Indian equities.' }} The bar shows today's % move (±3% full scale); the colour shows what it means for Nifty.</x-help></p>
                     <span :class="chip(snap?.macro?.{{ $k }}?.chp)" x-text="pct(snap?.macro?.{{ $k }}?.chp)"></span>
                 </div>
                 <template x-if="snap?.macro?.{{ $k }}">
                     <div>
                         <p class="num mt-2 text-2xl font-bold tracking-tight">{{ $cur }}<span x-text="fmt(snap.macro.{{ $k }}.lp, {{ $k === 'usdinr' ? 3 : 2 }})"></span></p>
                         <p class="num mt-0.5 text-xs" :class="tone(snap.macro.{{ $k }}.ch)" x-text="signed(snap.macro.{{ $k }}.ch, {{ $k === 'usdinr' ? 3 : 2 }})"></p>
-                        <p class="mt-1 text-[11px] t-muted">{{ $k === 'crude' ? 'Higher crude = pressure on India' : 'Weaker rupee = FII outflow risk' }}</p>
+                        <div class="mt-2.5 relative h-2 rounded-full bg-slate-100 dark:bg-white/10" role="img" :aria-label="'{{ $label }} change ' + pct(snap.macro.{{ $k }}.chp)">
+                            <span class="absolute inset-y-[-3px] left-1/2 w-px bg-slate-400"></span>
+                            <span class="absolute inset-y-0 rounded-full transition-all duration-700" :class="macroImpact('{{ $k }}').bar"
+                                  :style="macroImpact('{{ $k }}').pos >= 50 ? `left:50%;width:${macroImpact('{{ $k }}').pos - 50}%` : `left:${macroImpact('{{ $k }}').pos}%;width:${50 - macroImpact('{{ $k }}').pos}%`"></span>
+                        </div>
+                        <p class="mt-1.5"><span :class="macroImpact('{{ $k }}').cls" x-text="macroImpact('{{ $k }}').label"></span></p>
                     </div>
                 </template>
                 <template x-if="!snap?.macro?.{{ $k }}"><div class="mt-3 space-y-2"><div class="skeleton h-6 w-24"></div><div class="skeleton h-3 w-14"></div></div></template>
@@ -104,7 +162,7 @@
 
     {{-- ============ Mini line charts: Bank Nifty, Sensex, top-5 heavyweights ============ --}}
     <p class="-mb-3 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider t-muted">Today's moves — Bank Nifty, Sensex &amp; top heavyweights
-        <x-help title="Intraday line charts" align="left">Each box plots today's 5-minute closing prices. The dashed line is yesterday's close: a line above it (blue) means the stock / index is up on the day, below it (red) means down. Hover to read the time and price.</x-help></p>
+        <x-help title="Intraday line charts" align="left">Each box plots today's 5-minute closing prices. The dashed line is today's opening price: a line above it (blue) means it has risen since the open, below it (red) means it has fallen since the open. The % badge is the change from yesterday's close. Hover to read the time and price.</x-help></p>
     <section aria-label="Mini charts" class="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-1 scroll-thin xl:grid xl:grid-cols-7 xl:overflow-visible">
         <template x-for="m in (minis?.items || Array.from({length: 7}, (_, i) => ({ key: 'sk' + i })))" :key="m.key">
             <div class="card min-w-[168px] snap-start p-3 xl:min-w-0" x-data="{ hov: null }">
@@ -128,7 +186,11 @@
                         </svg>
                         <span x-show="hov" class="pointer-events-none absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white dark:border-ink-800"
                               :class="spark(m).up ? 'bg-blue-600' : 'bg-red-600'" :style="hov && `left:${hov.x / 160 * 100}%;top:${hov.y / 56 * 100}%`"></span>
-                        <p class="num mt-0.5 h-4 text-[10px] t-muted" x-text="hov ? hov.text : (m.prev_close ? 'Prev close ' + fmt(m.prev_close) : '')"></p>
+                        <p class="num mt-0.5 h-4 truncate text-[10px] t-muted" x-show="hov" x-text="hov?.text"></p>
+                        <p class="num mt-0.5 h-4 truncate text-[10px] t-muted" x-show="!hov && (m.open || m.prev_close)">
+                            <span x-text="m.open ? 'Open ' + fmt(m.open, m.open >= 1000 ? 0 : 2) : 'Prev close ' + fmt(m.prev_close)"></span>
+                            <span x-show="m.open" class="font-semibold" :class="spark(m).up ? 'text-blue-600 dark:text-blue-400' : 'text-red-600 dark:text-red-400'" x-text="' ' + (spark(m).sinceOpen >= 0 ? '▲' : '▼') + Math.abs(spark(m).sinceOpen).toFixed(2) + '%'"></span>
+                        </p>
                     </div>
                 </template>
                 <template x-if="!spark(m)">
@@ -138,37 +200,104 @@
         </template>
     </section>
 
-    {{-- ============ Quick signal strip ============ --}}
+    {{-- ============ Quick signal strip: each cell = number + a picture of what it means ============ --}}
     <section class="card grid grid-cols-2 divide-slate-100 dark:divide-white/5 sm:grid-cols-3 lg:grid-cols-6 lg:divide-x">
+        {{-- PCR --}}
         <div class="p-4">
-            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">PCR (OI) <x-help title="Put–Call Ratio" align="left">Total put open interest ÷ total call open interest for the current expiry. Above 1.2 = more puts written (traders expect support, bullish tilt). Below 0.8 = more calls written (resistance, bearish tilt). Extreme readings can also signal a reversal.</x-help></p>
-            <p class="num mt-1 text-xl font-bold" x-text="opt ? fmt(opt.pcr) : '—'"></p>
-            <p class="text-[11px] font-semibold capitalize" :class="opt?.pcr_bias === 'bullish' ? 't-up' : opt?.pcr_bias === 'bearish' ? 't-down' : 't-muted'" x-text="opt?.pcr_bias || ''"></p>
+            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">PCR (OI) <x-help title="Put–Call Ratio" align="left">Total put open interest ÷ total call open interest for the current expiry. Above 1.2 = more puts written (traders expect support, bullish tilt). Below 0.8 = more calls written (resistance, bearish tilt). Extreme readings can also signal a reversal. The bar runs from 0.5 to 1.7: red bearish zone, grey neutral, green bullish.</x-help></p>
+            <div class="mt-1 flex items-baseline justify-between gap-2">
+                <p class="num text-xl font-bold" x-text="opt ? fmt(opt.pcr) : '—'"></p>
+                <p class="text-[11px] font-semibold capitalize" :class="opt?.pcr_bias === 'bullish' ? 't-up' : opt?.pcr_bias === 'bearish' ? 't-down' : 't-muted'" x-text="opt?.pcr_bias || ''"></p>
+            </div>
+            <div class="relative mt-2.5 flex h-2 overflow-hidden rounded-full" role="img" :aria-label="'PCR ' + (opt ? fmt(opt.pcr) : 'not loaded')">
+                <span class="w-1/4 bg-red-400/70 dark:bg-red-500/50"></span><span class="w-1/3 bg-slate-200 dark:bg-white/15"></span><span class="flex-1 bg-emerald-400/70 dark:bg-emerald-500/50"></span>
+            </div>
+            <div class="relative h-0"><span x-show="opt" class="absolute -top-3.5 h-5 w-1.5 -translate-x-1/2 rounded-full border border-white bg-slate-900 shadow transition-all duration-700 dark:border-ink-800 dark:bg-white" :style="`left:${pcrPos}%`"></span></div>
+            <p class="num relative mt-1.5 h-3 text-[10px] t-muted"><span class="absolute left-0">0.5</span><span class="absolute left-1/4 -translate-x-1/2">0.8</span><span class="absolute left-[58.3%] -translate-x-1/2">1.2</span><span class="absolute right-0">1.7</span></p>
         </div>
+        {{-- Max pain --}}
         <div class="p-4">
-            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">Max pain <x-help title="Max pain" align="left">The expiry price at which option buyers in total lose the most (and option writers pay the least). Prices are often pulled towards max pain near expiry, especially on expiry day.</x-help></p>
+            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">Max pain <x-help title="Max pain" align="left">The expiry price at which option buyers in total lose the most (and option writers pay the least). Prices are often pulled towards max pain near expiry, especially on expiry day. The line shows spot (dot) and max pain (diamond); the arrow shows which way the pull is.</x-help></p>
             <p class="num mt-1 text-xl font-bold" x-text="opt ? fmt(opt.max_pain, 0) : '—'"></p>
-            <p class="text-[11px] t-muted" x-text="opt && q('nifty') ? signed(opt.max_pain - q('nifty').lp, 0) + ' from spot' : ''"></p>
+            <template x-if="maxPainView">
+                <div>
+                    <div class="relative mt-2 h-4" role="img" :aria-label="'Max pain ' + fmt(opt.max_pain, 0) + ', ' + signed(maxPainView.d, 0) + ' points from spot'">
+                        <span class="absolute inset-x-0 top-1/2 h-px bg-slate-200 dark:bg-white/15"></span>
+                        <span class="absolute top-1/2 h-0.5 -translate-y-1/2 transition-all duration-700" :class="maxPainView.d >= 0 ? 'bg-emerald-500' : 'bg-red-500'"
+                              :style="`left:${Math.min(maxPainView.spot, maxPainView.mp)}%;width:${Math.abs(maxPainView.mp - maxPainView.spot)}%`"></span>
+                        <span class="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 bg-amber-500 transition-all duration-700" :style="`left:${maxPainView.mp}%`" title="Max pain"></span>
+                        <span class="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-brand-600 shadow transition-all duration-700 dark:border-ink-800" :style="`left:${maxPainView.spot}%`" title="Spot"></span>
+                    </div>
+                    <p class="text-[11px] font-semibold" :class="maxPainView.d >= 0 ? 't-up' : 't-down'" x-text="(maxPainView.d >= 0 ? '▲ Pull up ' : '▼ Pull down ') + fmt(Math.abs(maxPainView.d), 0) + ' pts'"></p>
+                </div>
+            </template>
         </div>
+        {{-- RSI --}}
         <div class="p-4">
-            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">RSI 14 · <span x-text="(tech?.tf || 5) + 'm'"></span> <x-help title="RSI (14)" align="left">Relative Strength Index on the selected chart timeframe, 0–100. Above 70 = overbought, below 30 = oversold, above 55 = bullish momentum, below 45 = bearish momentum.</x-help></p>
-            <p class="num mt-1 text-xl font-bold" x-text="tech ? fmt(tech.summary.rsi) : '—'"></p>
-            <p class="text-[11px] font-semibold" :class="tech?.summary.rsi >= 55 ? 't-up' : tech?.summary.rsi <= 45 ? 't-down' : 't-muted'" x-text="tech?.summary.rsi_state || ''"></p>
+            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">RSI 14 · <span x-text="(tech?.tf || 5) + 'm'"></span> <x-help title="RSI (14)" align="left">Relative Strength Index on the selected chart timeframe, 0–100. Above 70 = overbought, below 30 = oversold, above 55 = bullish momentum, below 45 = bearish momentum. Gauge zones: amber extremes, red bearish, grey neutral, green bullish.</x-help></p>
+            <div class="mt-1 flex items-end justify-between gap-1">
+                <div>
+                    <p class="num text-xl font-bold" x-text="tech ? fmt(tech.summary.rsi, 1) : '—'"></p>
+                    <p class="text-[11px] font-semibold" :class="tech?.summary.rsi >= 55 ? 't-up' : tech?.summary.rsi <= 45 ? 't-down' : 't-muted'" x-text="tech?.summary.rsi_state || ''"></p>
+                </div>
+                <x-gauge :min="0" :max="100" value="tech?.summary?.rsi" size="h-10" label="RSI gauge"
+                         :zones="[[0, 30, 'stroke-amber-500'], [30, 45, 'stroke-red-400'], [45, 55, 'stroke-slate-300 dark:stroke-slate-600'], [55, 70, 'stroke-emerald-500'], [70, 100, 'stroke-amber-500']]"/>
+            </div>
         </div>
+        {{-- VWAP --}}
         <div class="p-4">
-            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">VWAP <x-help title="VWAP" align="left">Volume-weighted average price of the day. Intraday traders treat it as fair value: price above VWAP = buyers in control, below = sellers in control. Pullbacks to VWAP are popular entry points.</x-help></p>
+            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">VWAP <x-help title="VWAP" align="left">Volume-weighted average price of the day. Intraday traders treat it as fair value: price above VWAP = buyers in control, below = sellers in control. Pullbacks to VWAP are popular entry points. The centre line is VWAP; the dot is the price (±0.6% full scale).</x-help></p>
             <p class="num mt-1 text-xl font-bold" x-text="tech ? fmt(tech.summary.vwap) : '—'"></p>
-            <p class="text-[11px] font-semibold" :class="tech?.summary.above_vwap ? 't-up' : 't-down'" x-text="tech?.summary.vwap ? (tech.summary.above_vwap ? 'Price above VWAP' : 'Price below VWAP') : ''"></p>
+            <template x-if="vwapView">
+                <div>
+                    <div class="relative mt-2 flex h-2 overflow-hidden rounded-full" role="img" :aria-label="'Price ' + signed(vwapView.d) + '% from VWAP'">
+                        <span class="w-1/2 bg-red-100 dark:bg-red-500/20"></span><span class="w-1/2 bg-emerald-100 dark:bg-emerald-500/20"></span>
+                    </div>
+                    <div class="relative h-0">
+                        <span class="absolute -top-3 left-1/2 h-4 w-0.5 -translate-x-1/2 bg-slate-500"></span>
+                        <span class="absolute -top-[11px] h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-white shadow transition-all duration-700 dark:border-ink-800" :class="vwapView.d >= 0 ? 'bg-emerald-500' : 'bg-red-500'" :style="`left:${vwapView.pos}%`"></span>
+                    </div>
+                    <p class="mt-1.5 text-[11px] font-semibold" :class="vwapView.d >= 0 ? 't-up' : 't-down'" x-text="(vwapView.d >= 0 ? 'Buyers in control · ' : 'Sellers in control · ') + signed(vwapView.d) + '%'"></p>
+                </div>
+            </template>
         </div>
+        {{-- OI support / resistance --}}
         <div class="p-4">
-            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">OI support / resist. <x-help title="OI support & resistance" align="right">Strikes with the highest put OI (support — put writers defend it) and the highest call OI (resistance — call writers defend it). A break of these levels often brings fast moves as writers cover.</x-help></p>
-            <p class="num mt-1 text-xl font-bold"><span class="text-brand-600 dark:text-brand-400" x-text="opt?.support?.[0]?.strike ?? '—'"></span> <span class="text-slate-300">/</span> <span class="text-red-600" x-text="opt?.resistance?.[0]?.strike ?? '—'"></span></p>
-            <p class="text-[11px] t-muted">Highest put / call OI</p>
+            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">OI support / resist. <x-help title="OI support & resistance" align="right">Strikes with the highest put OI (support — put writers defend it) and the highest call OI (resistance — call writers defend it). A break of these levels often brings fast moves as writers cover. The bar shows where spot sits between them.</x-help></p>
+            <p class="num mt-1 whitespace-nowrap text-lg font-bold xl:text-base 2xl:text-xl"><span class="text-emerald-600 dark:text-emerald-400" x-text="opt?.support?.[0]?.strike ?? '—'"></span> <span class="text-slate-300">/</span> <span class="text-red-600 dark:text-red-400" x-text="opt?.resistance?.[0]?.strike ?? '—'"></span></p>
+            <template x-if="srView">
+                <div>
+                    <div class="relative mt-2 h-2 rounded-full bg-gradient-to-r from-emerald-400/70 via-slate-200 to-red-400/70 dark:from-emerald-500/50 dark:via-white/10 dark:to-red-500/50" role="img"
+                         :aria-label="'Spot ' + fmt(srView.toS, 0) + ' points above support and ' + fmt(srView.toR, 0) + ' below resistance'">
+                        <span class="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-brand-600 shadow transition-all duration-700 dark:border-ink-800" :style="`left:${srView.pos}%`"></span>
+                    </div>
+                    <p class="num mt-1.5 flex justify-between text-[10px] t-muted">
+                        <span x-text="srView.out ? '' : '▼ ' + fmt(srView.toS, 0) + ' to S'"></span>
+                        <span class="font-semibold" :class="srView.out === 'above resistance' ? 't-up' : 't-down'" x-show="srView.out" x-text="'Spot ' + srView.out"></span>
+                        <span x-text="srView.out ? '' : '▲ ' + fmt(srView.toR, 0) + ' to R'"></span>
+                    </p>
+                </div>
+            </template>
         </div>
+        {{-- Trend --}}
         <div class="p-4">
-            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">Trend (EMA 20/50) <x-help title="Trend" align="right">Uptrend when price > EMA 20 > EMA 50, downtrend when price < EMA 20 < EMA 50, otherwise sideways. Also shows how many of the top-10 heavyweights are up vs down.</x-help></p>
-            <p class="mt-1 text-xl font-bold capitalize" :class="tech?.summary.trend === 'uptrend' ? 't-up' : tech?.summary.trend === 'downtrend' ? 't-down' : ''" x-text="tech?.summary.trend || '—'"></p>
-            <p class="text-[11px] t-muted">Heavyweights: <span class="font-semibold" x-text="snap ? snap.heavyweight_breadth.advancing + '↑ ' + snap.heavyweight_breadth.declining + '↓' : ''"></span></p>
+            <p class="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider t-muted">Trend (EMA 20/50) <x-help title="Trend" align="right">Uptrend when price > EMA 20 > EMA 50, downtrend when price < EMA 20 < EMA 50, otherwise sideways. The bar below splits the top-10 heavyweights into rising (green) and falling (red).</x-help></p>
+            <div class="mt-1 flex items-center gap-2">
+                <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors"
+                      :class="tech?.summary.trend === 'uptrend' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300' : tech?.summary.trend === 'downtrend' ? 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300' : 'bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-slate-300'">
+                    <svg viewBox="0 0 24 24" class="h-5 w-5 transition-transform duration-700" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"
+                         :style="`transform: rotate(${tech?.summary.trend === 'uptrend' ? -45 : tech?.summary.trend === 'downtrend' ? 45 : 0}deg)`" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg>
+                </span>
+                <p class="text-xl font-bold capitalize" :class="tech?.summary.trend === 'uptrend' ? 't-up' : tech?.summary.trend === 'downtrend' ? 't-down' : ''" x-text="tech?.summary.trend || '—'"></p>
+            </div>
+            <template x-if="hwSplit">
+                <div class="mt-2">
+                    <div class="flex h-2 gap-0.5 overflow-hidden rounded-full" role="img" :aria-label="hwSplit.advancing + ' heavyweights up, ' + hwSplit.declining + ' down'">
+                        <span class="bg-emerald-500 transition-all duration-700" :style="`width:${hwSplit.up}%`"></span><span class="flex-1 bg-red-500"></span>
+                    </div>
+                    <p class="mt-1 text-[10px] t-muted">Heavyweights <span class="font-semibold t-up" x-text="hwSplit.advancing + '↑'"></span> <span class="font-semibold t-down" x-text="hwSplit.declining + '↓'"></span></p>
+                </div>
+            </template>
         </div>
     </section>
 

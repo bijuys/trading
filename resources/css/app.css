@@ -48,3 +48,13 @@
 .flash-down { animation: flashDown .9s ease-out; }
 @keyframes flashUp { from { background: rgba(5,150,105,.18); } to { background: transparent; } }
 @keyframes flashDown { from { background: rgba(220,38,38,.18); } to { background: transparent; } }
+
+/* Scrolling quote */
+.tw-marquee { overflow: hidden; white-space: nowrap; }
+.tw-marquee-track { display: inline-flex; will-change: transform; }
+.tw-marquee-item { flex-shrink: 0; }
+.tw-marquee-track.is-moving .tw-marquee-item { padding-right: 4rem; }
+.tw-marquee:has(.is-moving) { -webkit-mask-image: linear-gradient(90deg, transparent, #000 1.5rem, #000 calc(100% - 1.5rem), transparent); mask-image: linear-gradient(90deg, transparent, #000 1.5rem, #000 calc(100% - 1.5rem), transparent); }
+.tw-marquee-track.is-moving { animation: tw-marquee var(--tw-marquee-dur, 20s) linear infinite; }
+.tw-marquee:hover .tw-marquee-track.is-moving { animation-play-state: paused; }
+@keyframes tw-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }

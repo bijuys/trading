@@ -295,9 +295,10 @@ class MarketDataService
                         }
                         // keep only the latest trading session
                         $lastDay = gmdate('Y-m-d', end($candles)[0] + 19800);
-                        $points = array_values(array_map(fn ($c) => [(int) $c[0], round((float) $c[4], 2)],
-                            array_filter($candles, fn ($c) => gmdate('Y-m-d', $c[0] + 19800) === $lastDay)));
-                        $data[$k] = ['lp' => $quote['lp'], 'prev_close' => $quote['prev_close'], 'points' => $points];
+                        $session = array_values(array_filter($candles, fn ($c) => gmdate('Y-m-d', $c[0] + 19800) === $lastDay));
+                        $points = array_map(fn ($c) => [(int) $c[0], round((float) $c[4], 2)], $session);
+                        $open = ($quote['open'] ?? 0) > 0 ? $quote['open'] : (float) ($session[0][1] ?? 0);
+                        $data[$k] = ['lp' => $quote['lp'], 'prev_close' => $quote['prev_close'], 'open' => $open, 'points' => $points];
                     }
                     $source = 'fyers';
                 } catch (Throwable) {
@@ -320,6 +321,7 @@ class MarketDataService
                     'lp' => $d['lp'] ?? null,
                     'chp' => ($d && $prev > 0) ? round(($d['lp'] - $prev) / $prev * 100, 2) : null,
                     'prev_close' => $prev ?: null,
+                    'open' => ($d['open'] ?? 0) > 0 ? round($d['open'], 2) : ($d['points'][0][1] ?? null),
                     // IST-shifted epoch seconds for display
                     'points' => $d ? array_map(fn ($p) => [$p[0] + 19800, $p[1]], $d['points']) : [],
                 ];

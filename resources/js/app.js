@@ -123,12 +123,13 @@ Alpine.data('dashboard', (cfg) => ({
         try { this.minis = await api(cfg.urls.minis); } catch (e) { /* keep last */ }
     },
 
-    // ----- mini line charts (SVG). Geometry in a 160×56 box; prev close drawn dashed.
+    // ----- mini line charts (SVG). Geometry in a 160×56 box; today's open drawn dashed.
     spark(m, w = 160, h = 56) {
         const pts = m.points || []; if (pts.length < 2) return null;
         const vals = pts.map((p) => p[1]);
+        const base = m.open || m.prev_close || null;
         let lo = Math.min(...vals), hi = Math.max(...vals);
-        if (m.prev_close) { lo = Math.min(lo, m.prev_close); hi = Math.max(hi, m.prev_close); }
+        if (base) { lo = Math.min(lo, base); hi = Math.max(hi, base); }
         const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
         const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
         // full session width (09:15–15:30) so a morning chart doesn't look stretched
@@ -138,7 +139,8 @@ Alpine.data('dashboard', (cfg) => ({
         const xy = pts.map((p) => [X(p[0]), Y(p[1])]);
         const line = 'M' + xy.map((q) => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' L');
         const area = line + ` L${xy[xy.length - 1][0].toFixed(1)},${h} L${xy[0][0].toFixed(1)},${h} Z`;
-        return { line, area, xy, prevY: m.prev_close ? Y(m.prev_close) : null, up: (m.chp ?? 0) >= 0, w, h };
+        const sinceOpen = base ? ((m.lp ?? vals[vals.length - 1]) - base) / base * 100 : (m.chp ?? 0);
+        return { line, area, xy, prevY: base ? Y(base) : null, up: sinceOpen >= 0, sinceOpen, w, h };
     },
     sparkHover(e, m, g) {
         const box = e.currentTarget.getBoundingClientRect();
@@ -150,6 +152,67 @@ Alpine.data('dashboard', (cfg) => ({
     },
 
     q(key) { return this.snap?.indices?.[key] || null; },
+
+    // ----- at-a-glance visuals for the ticker cards and the signal strip
+    clamp(v, a = 0, b = 100) { return Math.max(a, Math.min(b, v)); },
+    // Mood from % change: label, arrow and colour classes
+    mood(chp) {
+        if (chp === null || chp === undefined) return { label: '', arrow: '', tone: 'flat', card: '', bar: 'bg-slate-300 dark:bg-slate-600' };
+        const t = chp >= 1 ? ['Strongly bullish', '⇈', 'up'] : chp >= 0.25 ? ['Bullish', '↑', 'up'] : chp > -0.25 ? ['Flat', '→', 'flat'] : chp > -1 ? ['Bearish', '↓', 'down'] : ['Strongly bearish', '⇊', 'down'];
+        return {
+            label: t[0], arrow: t[1], tone: t[2],
+            card: t[2] === 'up' ? 'bg-gradient-to-br from-emerald-50 via-white to-white dark:from-emerald-500/10 dark:via-ink-800 dark:to-ink-800'
+                : t[2] === 'down' ? 'bg-gradient-to-br from-red-50 via-white to-white dark:from-red-500/10 dark:via-ink-800 dark:to-ink-800' : '',
+            bar: t[2] === 'up' ? 'bg-emerald-500' : t[2] === 'down' ? 'bg-red-500' : 'bg-slate-400',
+            text: t[2] === 'up' ? 't-up' : t[2] === 'down' ? 't-down' : 't-muted',
+        };
+    },
+    // Where today's price, open and previous close sit inside the day's range (0–100 %)
+    dayRange(k) {
+        const q = this.q(k); if (!q || !q.high || !q.low) return null;
+        const lo = Math.min(q.low, q.prev_close || q.low), hi = Math.max(q.high, q.prev_close || q.high), span = hi - lo || 1;
+        const P = (v) => this.clamp((v - lo) / span * 100);
+        return { lp: P(q.lp), open: q.open ? P(q.open) : null, prev: q.prev_close ? P(q.prev_close) : null, low: P(q.low), high: P(q.high),
+            fromOpen: q.open ? q.lp - q.open : null, inRange: this.clamp((q.lp - q.low) / ((q.high - q.low) || 1) * 100) };
+    },
+    // Semicircle gauge needle angle (-90 = left end, +90 = right end)
+    needle(v, min, max) { return v === null || v === undefined ? -90 : -90 + this.clamp((v - min) / (max - min) * 100) * 1.8; },
+    get premiumPos() { const p = this.snap?.futures_premium; return p === null || p === undefined ? 50 : this.clamp(50 + p / 200 * 50); },
+    get premiumRead() {
+        const p = this.snap?.futures_premium; if (p === null || p === undefined) return '';
+        return p > 120 ? 'Rich premium — longs in charge' : p > 40 ? 'Healthy premium — mild long bias' : p > 0 ? 'Thin premium — no conviction' : 'Discount — shorts in charge';
+    },
+    // Macro impact on Indian equities: rising crude / rising USDINR = headwind
+    macroImpact(k) {
+        const c = this.snap?.macro?.[k]?.chp; if (c === null || c === undefined) return null;
+        const bad = c > 0.15, good = c < -0.15;
+        return { label: bad ? 'Headwind for Nifty' : good ? 'Tailwind for Nifty' : 'Neutral for Nifty', cls: bad ? 'chip-down' : good ? 'chip-up' : 'chip-flat',
+            pos: this.clamp(50 + c / 3 * 50), bar: c >= 0 ? 'bg-red-500' : 'bg-emerald-500' };
+    },
+    // Spot and max pain on one number line
+    get maxPainView() {
+        const mp = this.opt?.max_pain, spot = this.q('nifty')?.lp; if (!mp || !spot) return null;
+        const d = mp - spot, pad = Math.max(Math.abs(d) * 0.35, 40), lo = Math.min(mp, spot) - pad, hi = Math.max(mp, spot) + pad;
+        const P = (v) => (v - lo) / (hi - lo) * 100;
+        return { spot: P(spot), mp: P(mp), d, dir: d > 0 ? 'up' : 'down' };
+    },
+    // Spot between OI support and resistance
+    get srView() {
+        const s = this.opt?.support?.[0]?.strike, r = this.opt?.resistance?.[0]?.strike, spot = this.q('nifty')?.lp;
+        if (!s || !r || !spot) return null;
+        const lo = Math.min(s, r), hi = Math.max(s, r);
+        const pos = this.clamp((spot - lo) / ((hi - lo) || 1) * 100, -6, 106);
+        return { pos: this.clamp(pos, 0, 100), toS: spot - s, toR: r - spot, out: spot < lo ? 'below support' : spot > hi ? 'above resistance' : null };
+    },
+    get vwapView() {
+        const v = this.tech?.summary?.vwap, last = this.tech?.summary?.last; if (!v || !last) return null;
+        const d = (last - v) / v * 100;
+        return { d, pos: this.clamp(50 + d / 0.6 * 50, 3, 97) };
+    },
+    get hwSplit() {
+        const b = this.snap?.heavyweight_breadth; if (!b) return null;
+        const t = (b.advancing + b.declining) || 1; return { up: b.advancing / t * 100, ...b };
+    },
     get filteredNews() { return this.newsTab === 'all' ? this.news : this.news.filter((n) => n.category === this.newsTab); },
     get pcrPos() { const p = this.opt?.pcr ?? 1; return Math.max(0, Math.min(100, ((p - 0.5) / 1.2) * 100)); },
     get vixMood() {
@@ -170,6 +233,21 @@ Alpine.data('dashboard', (cfg) => ({
     oiMax() { return Math.max(1, ...(this.opt?.strikes || []).flatMap((r) => [r.ce_oi, r.pe_oi])); },
     fiiNet(cat) { const r = (this.fii || []).find((x) => x.category.toUpperCase().startsWith(cat)); return r ? r.net : null; },
     fiiRow(cat) { return (this.fii || []).find((x) => x.category.toUpperCase().startsWith(cat)) || null; },
+}));
+
+// ---------------------------------------------------------------- scrolling quote (only scrolls when it doesn't fit)
+Alpine.data('marquee', () => ({
+    on: false, dur: 20,
+    init() {
+        const check = () => {
+            const item = this.$refs.item; if (!item) return;
+            const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            this.on = !reduce && item.scrollWidth > this.$el.clientWidth + 2;
+            this.dur = Math.max(14, Math.round(item.scrollWidth / 30)); // ~30 px per second
+        };
+        this.$nextTick(check);
+        if (window.ResizeObserver) new ResizeObserver(check).observe(this.$el);
+    },
 }));
 
 // ---------------------------------------------------------------- live chart

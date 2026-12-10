@@ -107,6 +107,14 @@ class YahooClient
             }
             $r = $res->json('chart.result.0');
             $closes = $r['indicators']['quote'][0]['close'] ?? [];
+            $opens = $r['indicators']['quote'][0]['open'] ?? [];
+            $open = 0.0;
+            foreach ($opens as $o) {
+                if ($o !== null) {
+                    $open = (float) $o; // first 5-minute candle's open = today's open
+                    break;
+                }
+            }
             $points = [];
             foreach ($r['timestamp'] ?? [] as $i => $t) {
                 if (($closes[$i] ?? null) !== null) {
@@ -117,7 +125,8 @@ class YahooClient
             if ($lp <= 0 || ! $points) {
                 continue;
             }
-            $out[$k] = ['lp' => $lp, 'prev_close' => (float) ($r['meta']['chartPreviousClose'] ?? $r['meta']['previousClose'] ?? 0), 'points' => $points];
+            $out[$k] = ['lp' => $lp, 'prev_close' => (float) ($r['meta']['chartPreviousClose'] ?? $r['meta']['previousClose'] ?? 0),
+                'open' => (float) ($r['meta']['regularMarketOpen'] ?? 0) ?: $open, 'points' => $points];
         }
 
         return $out;
