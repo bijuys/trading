@@ -34,6 +34,7 @@ Route::middleware(['auth', 'approved'])->group(function () {
     Route::post('/logout', [LoginController::class, 'destroy'])->name('logout');
 
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/terminal', [DashboardController::class, 'terminal'])->name('terminal');
     Route::get('/tools', [DashboardController::class, 'tools'])->name('tools');
 
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');

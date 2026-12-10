@@ -69,7 +69,7 @@ Alpine.data('theme', () => ({
 }));
 
 // ---------------------------------------------------------------- dashboard data
-Alpine.data('dashboard', (cfg) => ({
+const dashboardData = (cfg) => ({
     snap: null, opt: null, tech: null, news: [], fii: null, comments: [], commentaryState: null, minis: null, breadth: null, pulse: null,
     err: { snap: null, opt: null, news: null, fii: null, breadth: null },
     newsTab: 'all', flash: {}, prev: {},
@@ -284,7 +284,163 @@ Alpine.data('dashboard', (cfg) => ({
     oiMax() { return Math.max(1, ...(this.opt?.strikes || []).flatMap((r) => [r.ce_oi, r.pe_oi])); },
     fiiNet(cat) { const r = (this.fii || []).find((x) => x.category.toUpperCase().startsWith(cat)); return r ? r.net : null; },
     fiiRow(cat) { return (this.fii || []).find((x) => x.category.toUpperCase().startsWith(cat)) || null; },
-}));
+});
+Alpine.data('dashboard', dashboardData);
+
+// ---------------------------------------------------------------- terminal (grid) view: same data, arranged as live panels
+// Object spread would freeze the dashboard's getters, so properties are copied with their descriptors.
+const mergeObj = (a, b) => Object.defineProperties(a, Object.getOwnPropertyDescriptors(b));
+Alpine.data('terminal', (cfg) => {
+    const base = dashboardData(cfg);
+    const baseInit = base.init;
+    return mergeObj(base, {
+        clock: '', tape: [], log: [], radarCur: null, lastPulseKey: {}, lastCommentId: null, tapeDir: {},
+        init() {
+            baseInit.call(this);
+            const tick = () => { this.clock = new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour12: false }); };
+            tick(); setInterval(tick, 1000);
+            this.$watch('snap', (s) => this.onSnap(s));
+            this.$watch('pulse', (p) => this.onPulse(p));
+            this.$watch('comments', (c) => this.onComments(c));
+            try { this.log = JSON.parse(sessionStorage.getItem('tw-term-log') || '[]'); } catch (e) { this.log = []; }
+        },
+        now() { return new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour12: false }); },
+        pushLog(kind, text, st = 'neutral') {
+            const last = this.log[0];
+            if (last && last.text === text) return;
+            this.log.unshift({ id: Date.now() + Math.random(), t: this.now(), kind, text, st });
+            this.log = this.log.slice(0, 60);
+            try { sessionStorage.setItem('tw-term-log', JSON.stringify(this.log)); } catch (e) { /* ignore */ }
+        },
+        // every snapshot = one tape print per instrument whose price moved
+        onSnap(s) {
+            if (!s?.indices) return;
+            for (const [k, label] of [['nifty', 'NIFTY'], ['nifty_fut', 'NIFTY FUT'], ['banknifty', 'BANK NIFTY']]) {
+                const q = s.indices[k]; if (!q?.lp) continue;
+                const prev = this.tapeDir[k];
+                if (prev !== undefined && prev !== q.lp) {
+                    this.tape.unshift({ id: Date.now() + k, t: this.now(), label, lp: q.lp, d: q.lp - prev, chp: q.chp });
+                }
+                this.tapeDir[k] = q.lp;
+            }
+            for (const b of (s.orderflow?.big_trades || []).slice(0, 3)) {
+                const key = 'bt' + b.time + b.qty;
+                if (!this.lastPulseKey[key]) { this.lastPulseKey[key] = 1; this.pushLog('PRINT', `Big ${b.side} print ${b.lots} lots @ ${fmt(b.price)}`, b.side === 'buy' ? 'bull' : b.side === 'sell' ? 'bear' : 'neutral'); }
+            }
+            this.tape = this.tape.slice(0, 40);
+        },
+        // log every read whose headline changed
+        onPulse(p) {
+            if (!p) return;
+            const names = { aggression: 'FLOW', momentum: 'VOL', strength: 'TREND', levels: 'LEVEL', confirmation: 'BREADTH', premium: 'OPTN', buildup: 'OI', vwap: 'VWAP', rejection: 'WICK' };
+            for (const [k, tag] of Object.entries(names)) {
+                const r = p[k]; if (!r || r.state === 'na') continue;
+                if (this.lastPulseKey[k] !== r.headline) {
+                    if (this.lastPulseKey[k] !== undefined) this.pushLog(tag, r.headline, r.state);
+                    this.lastPulseKey[k] = r.headline;
+                }
+            }
+            if (p.verdict && this.lastPulseKey.verdict !== p.verdict.label) {
+                this.pushLog('BIAS', p.verdict.label + ' — ' + p.verdict.summary, p.verdict.state);
+                this.lastPulseKey.verdict = p.verdict.label;
+            }
+            this.animateRadar();
+        },
+        onComments(c) {
+            const top = c?.[0]; if (!top || top.id === this.lastCommentId) return;
+            this.lastCommentId = top.id;
+            this.pushLog('NOTE', top.text || top.body || '', top.bias === 'bullish' ? 'bull' : top.bias === 'bearish' ? 'bear' : 'neutral');
+        },
+
+        // ---- pulse radar: 9 reads on 9 spokes; outer = bullish, centre = bearish, middle ring = neutral
+        radarKeys: ['aggression', 'momentum', 'strength', 'buildup', 'premium', 'vwap', 'confirmation', 'levels', 'rejection'],
+        radarLabels: ['Flow', 'Volume', 'Strength', 'Build-up', 'Premium', 'VWAP', 'Breadth', 'Levels', 'Wicks'],
+        radarTarget() {
+            return this.radarKeys.map((k) => { const st = this.pulse?.[k]?.state; return st === 'bull' ? 1 : st === 'bear' ? 0.12 : st === 'na' || !st ? 0.35 : 0.55; });
+        },
+        animateRadar() {
+            const to = this.radarTarget(), from = this.radarCur || to.map(() => 0.35), t0 = performance.now();
+            const step = (t) => {
+                const k = Math.min(1, (t - t0) / 700), e = 1 - Math.pow(1 - k, 3);
+                this.radarCur = from.map((v, i) => v + (to[i] - v) * e);
+                if (k < 1) requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+        },
+        radarPt(i, r, R = 80, c = 100) { const a = -Math.PI / 2 + i * 2 * Math.PI / 9; return [c + Math.cos(a) * R * r, c + Math.sin(a) * R * r]; },
+        get radarPoly() { return (this.radarCur || this.radarTarget()).map((r, i) => this.radarPt(i, r).map((v) => v.toFixed(1)).join(',')).join(' '); },
+        ring(r) { return Array.from({ length: 9 }, (_, i) => this.radarPt(i, r).join(',')).join(' '); },
+
+        // ---- futures candles split into buy / sell volume (estimate: close position inside the candle's range)
+        get futCandles() { return this.tech?.fut_today || []; },
+        split(c) { const r = c[2] - c[3]; const b = r > 0 ? (c[4] - c[3]) / r : 0.5; return { buy: c[5] * b, sell: c[5] * (1 - b) }; },
+        band() { const fc = this.futCandles; if (!fc.length) return 10; const span = Math.max(...fc.map((c) => c[2])) - Math.min(...fc.map((c) => c[3])); return span > 400 ? 20 : span > 150 ? 10 : 5; },
+        // Volume at price: each candle's volume spread evenly over the price bands it traded through
+        get vap() {
+            const fc = this.futCandles; if (!fc.length) return null;
+            const bw = this.band(), m = {};
+            for (const c of fc) {
+                const lo = Math.floor(c[3] / bw) * bw, hi = Math.floor(c[2] / bw) * bw, n = (hi - lo) / bw + 1, sp = this.split(c);
+                for (let p = lo; p <= hi; p += bw) { m[p] ??= { p, buy: 0, sell: 0 }; m[p].buy += sp.buy / n; m[p].sell += sp.sell / n; }
+            }
+            const rows = Object.values(m).sort((a, b) => b.p - a.p);
+            const max = Math.max(...rows.map((r) => r.buy + r.sell)) || 1;
+            const poc = rows.reduce((a, r) => (r.buy + r.sell > a.buy + a.sell ? r : a), rows[0]);
+            const last = fc[fc.length - 1][4], lastBand = Math.floor(last / bw) * bw;
+            // keep the 16 bands around the current price
+            const idx = Math.max(0, rows.findIndex((r) => r.p === lastBand));
+            const view = rows.slice(Math.max(0, idx - 8), Math.max(0, idx - 8) + 16);
+            return { rows: view, max, poc, bw, last, lastBand, total: rows.reduce((a, r) => a + r.buy + r.sell, 0) };
+        },
+        // Footprint: last 8 candles × price bands, cell = buy − sell volume in that band
+        get footprint() {
+            const fc = this.futCandles.slice(-8); if (!fc.length) return null;
+            const bw = this.band();
+            const hi = Math.floor(Math.max(...fc.map((c) => c[2])) / bw) * bw, lo = Math.floor(Math.min(...fc.map((c) => c[3])) / bw) * bw;
+            let prices = []; for (let p = hi; p >= lo; p -= bw) prices.push(p);
+            const last = fc[fc.length - 1][4], lb = Math.floor(last / bw) * bw, li = prices.indexOf(lb);
+            if (prices.length > 14) prices = prices.slice(Math.max(0, Math.min(li - 7, prices.length - 14)), Math.max(0, Math.min(li - 7, prices.length - 14)) + 14);
+            const cells = fc.map((c) => {
+                const clo = Math.floor(c[3] / bw) * bw, chi = Math.floor(c[2] / bw) * bw, n = (chi - clo) / bw + 1, sp = this.split(c);
+                return prices.map((p) => (p >= clo && p <= chi ? (sp.buy - sp.sell) / n : null));
+            });
+            const max = Math.max(1, ...cells.flat().filter((v) => v !== null).map(Math.abs));
+            const best = cells.flat().filter((v) => v !== null).reduce((a, v) => (Math.abs(v) > Math.abs(a) ? v : a), 0);
+            return { prices, cells, max, times: fc.map((c) => new Date(c[0] * 1000).toISOString().slice(11, 16)), lastBand: lb, best, bw };
+        },
+        cellStyle(v, max) {
+            if (v === null) return '';
+            const a = Math.min(0.85, 0.12 + Math.abs(v) / max * 0.73);
+            return v >= 0 ? `background: rgba(37, 99, 235, ${a})` : `background: rgba(220, 38, 38, ${a})`;
+        },
+        // Cumulative volume delta line (SVG path in a 300×90 box)
+        get cvd() {
+            const fc = this.futCandles; if (fc.length < 2) return null;
+            let acc = 0; const pts = fc.map((c) => { const sp = this.split(c); acc += sp.buy - sp.sell; return acc; });
+            const lo = Math.min(0, ...pts), hi = Math.max(0, ...pts), sp = hi - lo || 1;
+            const X = (i) => i / (pts.length - 1) * 300, Y = (v) => 86 - (v - lo) / sp * 82;
+            const line = pts.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');
+            const buy = fc.reduce((a, c) => a + this.split(c).buy, 0), sell = fc.reduce((a, c) => a + this.split(c).sell, 0);
+            return { line, area: `${line} L300,${Y(0).toFixed(1)} L0,${Y(0).toFixed(1)} Z`, zeroY: Y(0), net: acc, buy, sell, share: buy / ((buy + sell) || 1) * 100, up: acc >= 0 };
+        },
+        // Large print radar: big futures trades by time × size
+        get prints() {
+            const t = this.snap?.orderflow?.big_trades || []; if (!t.length) return null;
+            const sec = (s) => { const [h, m, x] = s.split(':').map(Number); return h * 3600 + m * 60 + (x || 0); };
+            const t1 = sec(this.now()), t0 = t1 - 3600, maxQ = Math.max(...t.map((x) => x.qty));
+            return {
+                dots: t.filter((x) => sec(x.time) >= t0).map((x, i) => ({ ...x, i, x: (sec(x.time) - t0) / 3600 * 100, y: 100 - Math.sqrt(x.qty / maxQ) * 88, r: 3 + Math.sqrt(x.qty / maxQ) * 9 })),
+                top: [...t].sort((a, b) => b.qty - a.qty).slice(0, 3),
+            };
+        },
+        // option chain rows around ATM for the matrix
+        get chainRows() {
+            const r = this.opt?.strikes || [], i = r.findIndex((x) => x.strike === this.opt?.atm);
+            return i < 0 ? r.slice(0, 11) : r.slice(Math.max(0, i - 5), i + 6);
+        },
+        heat(v, max, pos = 'blue') { if (!v || !max) return ''; const a = Math.min(0.8, 0.08 + Math.abs(v) / max * 0.72); return pos === 'blue' ? `background: rgba(37,99,235,${a})` : `background: rgba(220,38,38,${a})`; },
+    });
+});
 
 // ---------------------------------------------------------------- scrolling quote (only scrolls when it doesn't fit)
 Alpine.data('marquee', () => ({

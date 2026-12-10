@@ -31,6 +31,7 @@
                 <a href="{{ route('dashboard') }}" class="nav-link"><x-icon name="chart"/> User dashboard</a>
             @else
                 <a href="{{ route('dashboard') }}" class="nav-link {{ request()->routeIs('dashboard') ? 'active' : '' }}"><x-icon name="chart"/> Dashboard</a>
+                <a href="{{ route('terminal') }}" class="nav-link {{ request()->routeIs('terminal') ? 'active' : '' }}"><x-icon name="trend"/> Live terminal</a>
                 <a href="{{ route('journal.index') }}" class="nav-link {{ request()->routeIs('journal.index') ? 'active' : '' }}"><x-icon name="book"/> Trade journal</a>
                 <a href="{{ route('journal.calendar') }}" class="nav-link {{ request()->routeIs('journal.calendar') ? 'active' : '' }}"><x-icon name="calendar"/> P&amp;L calendar</a>
                 <a href="{{ route('journal.reports') }}" class="nav-link {{ request()->routeIs('journal.reports') ? 'active' : '' }}"><x-icon name="trend"/> Performance</a>

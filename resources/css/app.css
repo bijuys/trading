@@ -58,3 +58,30 @@
 .tw-marquee-track.is-moving { animation: tw-marquee var(--tw-marquee-dur, 20s) linear infinite; }
 .tw-marquee:hover .tw-marquee-track.is-moving { animation-play-state: paused; }
 @keyframes tw-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+/* ---------- Terminal (grid) view ---------- */
+@layer components {
+    .tp { @apply relative flex flex-col overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-card dark:border-white/10 dark:bg-ink-800; }
+    .tp-h { @apply flex items-center gap-2 border-b border-slate-100 px-3 py-2 dark:border-white/5; }
+    .tp-t { @apply flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-800 dark:text-slate-100; }
+    .tp-t::before { content: ''; @apply inline-block h-2 w-2 rounded-[2px] bg-brand-600 dark:bg-brand-400; }
+    .tp-s { @apply truncate font-mono text-[10px] uppercase tracking-wider text-slate-400 dark:text-slate-500; }
+    .tp-m { @apply ml-auto shrink-0 font-mono text-[10px] uppercase tracking-wider text-slate-400 dark:text-slate-500; }
+    .tp-b { @apply flex-1 p-3; }
+    .tp-k { @apply font-mono text-[10px] uppercase tracking-wider text-slate-400 dark:text-slate-500; }
+}
+/* new rows slide in */
+@keyframes tw-row-in { from { opacity: 0; transform: translateY(-6px); background: rgba(37, 99, 235, 0.12); } to { opacity: 1; transform: none; } }
+.tw-row-in { animation: tw-row-in 0.6s ease-out; }
+/* blinking terminal cursor */
+@keyframes tw-blink { 50% { opacity: 0; } }
+.tw-cursor { animation: tw-blink 1s steps(1) infinite; }
+/* radar sweep */
+@keyframes tw-spin { to { transform: rotate(360deg); } }
+.tw-sweep { transform-origin: 100px 100px; animation: tw-spin 6s linear infinite; }
+/* "now" scan line in the print radar */
+@keyframes tw-scan { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.9; } }
+.tw-scan { animation: tw-scan 2s ease-in-out infinite; }
+/* bars grow in */
+.tw-grow { transition: width 0.7s cubic-bezier(.2, .8, .2, 1), height 0.7s cubic-bezier(.2, .8, .2, 1), background-color 0.5s; }
+@media (prefers-reduced-motion: reduce) { .tw-row-in, .tw-cursor, .tw-sweep, .tw-scan { animation: none; } }

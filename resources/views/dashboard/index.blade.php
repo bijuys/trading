@@ -1,6 +1,7 @@
 @extends('layouts.app')
 @section('title', 'Nifty Dashboard')
 @section('header_extra')
+    <a href="{{ route('terminal') }}" class="btn-ghost btn-sm order-last hidden shrink-0 sm:inline-flex" title="Same data as dense live panels">Terminal view</a>
     {{-- Random trading quote + greeting, same line as the page title --}}
     <div class="hidden min-w-0 flex-1 items-center gap-3 border-l border-slate-200 pl-4 dark:border-white/10 md:flex">
         @if ($quote)

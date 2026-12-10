@@ -23,6 +23,18 @@ class DashboardController extends Controller
         ]);
     }
 
+    /** Dense, live "terminal" arrangement of the same data. */
+    public function terminal()
+    {
+        $today = auth()->user()->journalTrades()->where('status', 'closed')->whereDate('exit_at', now('Asia/Kolkata')->toDateString());
+
+        return view('dashboard.terminal', [
+            'refresh' => max(5, TwConfig::int('refresh_seconds', 10)),
+            'market' => MarketDataService::marketStatus(),
+            'todayPnl' => (clone $today)->exists() ? round((float) $today->sum('net_pnl'), 2) : null,
+        ]);
+    }
+
     public function tools()
     {
         return view('tools.index');
