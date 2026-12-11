@@ -93,7 +93,7 @@
         {{-- ===== Chart ===== --}}
         <section class="tp lg:col-span-2 xl:col-span-6" x-data="liveChart({ url: '{{ route('api.market.technicals') }}', refresh: {{ $refresh }} })">
             <div class="tp-h">
-                <span class="tp-t">Nifty 50</span><span class="tp-s">/ price × time · EMA · VWAP · levels</span>
+                <span class="tp-t">Nifty 50</span><span class="tp-s">/ price × time · order-flow heat · power trades</span>
                 <div class="ml-auto flex items-center gap-0.5">
                     <template x-for="t in [1,3,5,15,60]" :key="t">
                         <button @click="setTf(t)" class="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold" :class="tf === t ? 'bg-brand-600 text-white' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-white/5'" x-text="t === 60 ? '1h' : t + 'm'"></button>
@@ -101,7 +101,8 @@
                 </div>
             </div>
             <div class="relative flex-1">
-                <div x-ref="chart" class="h-[420px] w-full xl:h-full xl:min-h-[420px]"></div>
+                @include('dashboard._flow_badge')
+                <div x-ref="chart" class="h-[460px] w-full xl:h-full xl:min-h-[460px]"></div>
                 <div x-show="loading" class="absolute inset-0 flex items-center justify-center text-sm t-muted">Loading chart…</div>
                 <div x-show="error && !loading" x-cloak class="absolute inset-x-4 top-4 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-500/10 dark:text-red-300" x-text="error"></div>
             </div>

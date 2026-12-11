@@ -1,5 +1,5 @@
 import Alpine from 'alpinejs';
-import { createChart, CandlestickSeries, LineSeries, BaselineSeries, HistogramSeries, LineStyle, CrosshairMode, ColorType } from 'lightweight-charts';
+import { createChart, createSeriesMarkers, CandlestickSeries, LineSeries, BaselineSeries, HistogramSeries, LineStyle, CrosshairMode, ColorType } from 'lightweight-charts';
 
 // ---------------------------------------------------------------- helpers
 const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content;
@@ -457,10 +457,50 @@ Alpine.data('marquee', () => ({
     },
 }));
 
+// ---------------------------------------------------------------- dominance heat (chart background primitive)
+// Tints the background behind every candle: blue where buyers dominated, red where sellers did.
+// Deeper tint = more one-sided AND heavier than usual volume. Estimated candles are drawn lighter.
+class DominanceHeat {
+    constructor() { this.bars = []; this.chart = null; this.requestUpdate = null; }
+    attached({ chart, requestUpdate }) { this.chart = chart; this.requestUpdate = requestUpdate; }
+    detached() { this.chart = null; }
+    updateAllViews() {}
+    setData(bars) {
+        const vols = bars.map((b) => b.vol).filter((v) => v > 0).sort((a, b) => a - b);
+        const med = vols.length ? vols[Math.floor(vols.length / 2)] : 1;
+        this.bars = bars.map((b) => {
+            const tot = b.buy + b.sell, dom = tot ? (b.buy - b.sell) / tot : 0, w = Math.min(1.6, (b.vol || 0) / (med || 1));
+            return { time: b.time, dom, a: Math.min(0.34, Math.abs(dom) * (0.25 + 0.45 * w) * (b.src === 'est' ? 0.6 : 1)) };
+        });
+        this.requestUpdate?.();
+    }
+    paneViews() {
+        const self = this;
+        return [{
+            zOrder: () => 'bottom',
+            renderer: () => ({
+                draw() {},
+                drawBackground(target) {
+                    if (!self.chart || !self.bars.length) return;
+                    const ts = self.chart.timeScale(), spacing = ts.options().barSpacing;
+                    target.useBitmapCoordinateSpace(({ context: ctx, horizontalPixelRatio: hr, bitmapSize }) => {
+                        for (const b of self.bars) {
+                            if (b.a < 0.02) continue;
+                            const x = ts.timeToCoordinate(b.time); if (x === null) continue;
+                            ctx.fillStyle = b.dom >= 0 ? `rgba(37, 99, 235, ${b.a})` : `rgba(220, 38, 38, ${b.a})`;
+                            ctx.fillRect(Math.round((x - spacing / 2) * hr), 0, Math.max(1, Math.round(spacing * hr)), bitmapSize.height);
+                        }
+                    });
+                },
+            }),
+        }];
+    }
+}
+
 // ---------------------------------------------------------------- live chart
 Alpine.data('liveChart', (cfg) => ({
-    tf: 5, loading: true, error: null, show: { ema: true, vwap: true, levels: true, trend: true, pivots: false, oi: true, sma200: false },
-    meta: null,
+    tf: 5, loading: true, error: null, show: { ema: true, vwap: true, levels: true, trend: true, pivots: false, oi: true, sma200: false, flow: true },
+    meta: null, flowLive: null, flowInfo: null,
 
     init() {
         this.chart = null; this.series = {}; this.priceLines = []; this.trendSeries = []; this.oiData = null; this.lastData = null;
@@ -508,6 +548,12 @@ Alpine.data('liveChart', (cfg) => ({
         this.series.rsi.createPriceLine({ price: 70, color: '#dc2626', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
         this.series.rsi.createPriceLine({ price: 30, color: '#059669', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
         try { this.chart.panes()[1]?.setHeight(90); } catch (e) { /* older API */ }
+        // Order flow: delta histogram in its own pane, power-trade markers and the dominance heat behind the candles
+        this.series.delta = this.chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'volume' }, base: 0 }, 2);
+        try { this.chart.panes()[2]?.setHeight(70); } catch (e) { /* older API */ }
+        this.markers = createSeriesMarkers(this.series.candles, []);
+        this.heat = new DominanceHeat();
+        this.series.candles.attachPrimitive(this.heat);
     },
     setTf(tf) { this.tf = tf; this.persist(); this.load(true); },
 
@@ -546,7 +592,38 @@ Alpine.data('liveChart', (cfg) => ({
             }
         }
         this.drawLevels();
+        this.drawFlow(d);
         if (fit) this.chart.timeScale().fitContent();
+    },
+
+    // Who is dominating: heat behind candles, delta bars, and markers on candles with power trades
+    drawFlow(d) {
+        const f = this.show.flow ? d.flow : null;
+        this.flowLive = f?.live || null;
+        this.flowInfo = f ? { samples: f.samples, lots: f.threshold_lots, power: (f.power || []).length } : null;
+        this.heat.setData(f?.bars || []);
+        this.series.delta.setData((f?.bars || []).map((b) => ({
+            time: b.time, value: b.delta,
+            color: b.delta >= 0 ? (b.src === 'est' ? 'rgba(37,99,235,0.45)' : '#2563eb') : (b.src === 'est' ? 'rgba(220,38,38,0.45)' : '#dc2626'),
+        })));
+        // one marker per candle per side; size grows with the size of the power trades
+        const agg = {};
+        for (const p of f?.power || []) {
+            if (!p.side) continue;
+            const k = p.time + ':' + p.side;
+            agg[k] ??= { time: p.time, side: p.side, lots: 0, n: 0 };
+            agg[k].lots += p.lots; agg[k].n++;
+        }
+        const minLots = f?.threshold_lots || 1;
+        const marks = Object.values(agg).sort((a, b) => a.time - b.time).map((m) => ({
+            time: m.time,
+            position: m.side > 0 ? 'belowBar' : 'aboveBar',
+            shape: m.side > 0 ? 'arrowUp' : 'arrowDown',
+            color: m.side > 0 ? '#2563eb' : '#dc2626',
+            size: Math.min(3, 1 + m.lots / minLots / 3),
+            text: m.lots >= minLots * 2 ? (m.side > 0 ? 'B ' : 'S ') + m.lots : '',
+        }));
+        this.markers.setMarkers(marks);
     },
 
     drawLevels() {

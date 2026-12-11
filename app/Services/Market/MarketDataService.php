@@ -250,27 +250,34 @@ class MarketDataService
             ->map(fn ($l) => $l + ['lots' => (int) round($l['qty'] / $lot)])
             ->values()->all();
 
-        // Big trades: traded-volume jumps between two snapshots
+        // Traded volume between two snapshots, classified by who crossed the spread (quote rule, then tick rule):
+        // a trade at or above the previous best ask = buyer-initiated, at or below the previous best bid = seller-initiated.
         $vol = (float) ($d['v'] ?? $futQuote['volume'] ?? 0);
         $ltp = (float) ($d['ltp'] ?? $futQuote['lp'] ?? 0);
+        $bestBid = (float) ($bids[0]['price'] ?? 0);
+        $bestAsk = (float) ($asks[0]['price'] ?? 0);
         $prev = Cache::get('tw.fut.prev');
-        $tradesKey = 'tw.bigtrades.'.now('Asia/Kolkata')->format('Ymd');
+        $day = now('Asia/Kolkata')->format('Ymd');
+        $tradesKey = 'tw.bigtrades.'.$day;
         $trades = Cache::get($tradesKey, []);
-        if ($prev && $vol > $prev['vol']) {
-            $delta = $vol - $prev['vol'];
-            if ($delta >= $threshold) {
+        if ($prev && $vol > $prev['vol'] && ($prev['day'] ?? $day) === $day) {
+            $dv = $vol - $prev['vol'];
+            $side = self::aggressor($ltp, $prev);
+            self::recordFlow($day, $ltp, $dv, $side);
+            if ($dv >= $threshold) {
                 array_unshift($trades, [
                     'time' => now('Asia/Kolkata')->format('H:i:s'),
-                    'qty' => $delta,
-                    'lots' => (int) round($delta / $lot),
+                    'qty' => $dv,
+                    'lots' => (int) round($dv / $lot),
                     'price' => $ltp,
-                    'side' => $ltp > $prev['ltp'] ? 'buy' : ($ltp < $prev['ltp'] ? 'sell' : 'neutral'),
+                    'side' => $side > 0 ? 'buy' : ($side < 0 ? 'sell' : 'neutral'),
                 ]);
                 $trades = array_slice($trades, 0, 40);
                 Cache::put($tradesKey, $trades, now()->endOfDay());
             }
         }
-        Cache::put('tw.fut.prev', ['vol' => $vol, 'ltp' => $ltp], 600);
+        Cache::put('tw.fut.prev', ['vol' => $vol, 'ltp' => $ltp, 'bid' => $bestBid, 'ask' => $bestAsk, 'day' => $day,
+            'side' => isset($side) && $side !== 0 ? $side : ($prev['side'] ?? 0)], 600);
 
         $total = $buy + $sell;
 
@@ -287,6 +294,113 @@ class MarketDataService
             'walls' => $walls,
             'big_trades' => $trades,
             'threshold' => $threshold,
+        ];
+    }
+
+    /** +1 buyer-initiated, −1 seller-initiated, 0 unknown. */
+    public static function aggressor(float $ltp, array $prev): int
+    {
+        if (($prev['ask'] ?? 0) > 0 && $ltp >= $prev['ask']) {
+            return 1;
+        }
+        if (($prev['bid'] ?? 0) > 0 && $ltp <= $prev['bid']) {
+            return -1;
+        }
+        if ($ltp > ($prev['ltp'] ?? $ltp)) {
+            return 1;
+        }
+        if ($ltp < ($prev['ltp'] ?? $ltp)) {
+            return -1;
+        }
+
+        return (int) ($prev['side'] ?? 0); // unchanged price: same side as the last move
+    }
+
+    /** One classified flow sample: [IST-shifted epoch, price, volume, side]. Kept for the day. */
+    private static function recordFlow(string $day, float $price, float $dv, int $side): void
+    {
+        $key = 'tw.flow.'.$day;
+        $flow = Cache::get($key, []);
+        $flow[] = [time() + 19800, round($price, 2), $dv, $side];
+        Cache::put($key, array_slice($flow, -5000), now()->endOfDay());
+    }
+
+    /**
+     * Per-candle buying vs selling for the chart, plus "power trades".
+     * Candles covered by live order-book samples use the classified flow ('feed');
+     * other candles fall back to an estimate from the futures candle itself ('est': where it closed in its range).
+     */
+    public function flowFor(array $candles, array $todayFut, int $tf): array
+    {
+        $samples = Cache::get('tw.flow.'.now('Asia/Kolkata')->format('Ymd'), []);
+        $threshold = TwConfig::int('big_order_qty', 15000);
+        $lot = max(1, TwConfig::int('nifty_lot_size', 75));
+        $times = array_column($candles, 'time');
+        $find = function (int $t) use ($times) { // candle that contains time t (binary search)
+            $lo = 0;
+            $hi = count($times) - 1;
+            if ($hi < 0 || $t < $times[0]) {
+                return null;
+            }
+            while ($lo < $hi) {
+                $mid = intdiv($lo + $hi + 1, 2);
+                $times[$mid] <= $t ? $lo = $mid : $hi = $mid - 1;
+            }
+
+            return $times[$lo];
+        };
+
+        $bars = [];
+        $power = [];
+        foreach ($samples as [$t, $price, $dv, $side]) {
+            $ct = $find((int) $t);
+            if ($ct === null || $t >= $ct + $tf * 60 + 60) {
+                continue;
+            }
+            $bars[$ct] ??= ['time' => $ct, 'buy' => 0.0, 'sell' => 0.0, 'src' => 'feed'];
+            if ($side > 0) {
+                $bars[$ct]['buy'] += $dv;
+            } elseif ($side < 0) {
+                $bars[$ct]['sell'] += $dv;
+            } else {
+                $bars[$ct]['buy'] += $dv / 2;
+                $bars[$ct]['sell'] += $dv / 2;
+            }
+            if ($dv >= $threshold) {
+                $power[] = ['time' => $ct, 'at' => gmdate('H:i:s', $t), 'price' => $price, 'qty' => $dv, 'lots' => (int) round($dv / $lot), 'side' => $side];
+            }
+        }
+        // Estimate for today's candles the live feed didn't see
+        foreach ($todayFut as $f) {
+            $ct = $f[0] + 19800;
+            if (isset($bars[$ct]) || ! in_array($ct, $times, true)) {
+                continue;
+            }
+            $range = $f[2] - $f[3];
+            $b = $range > 0 ? ($f[4] - $f[3]) / $range : 0.5;
+            $bars[$ct] = ['time' => $ct, 'buy' => $f[5] * $b, 'sell' => $f[5] * (1 - $b), 'src' => 'est'];
+        }
+        ksort($bars);
+
+        // Who is in control right now: classified volume in the last 2 and 5 minutes
+        $now = time() + 19800;
+        $window = function (int $sec) use ($samples, $now) {
+            $b = $s = 0.0;
+            foreach ($samples as [$t, , $dv, $side]) {
+                if ($t >= $now - $sec) {
+                    $side > 0 ? $b += $dv : ($side < 0 ? $s += $dv : null);
+                }
+            }
+
+            return $b + $s > 0 ? ['buy_pct' => round($b / ($b + $s) * 100, 1), 'buy' => $b, 'sell' => $s] : null;
+        };
+
+        return [
+            'bars' => array_map(fn ($x) => $x + ['delta' => round($x['buy'] - $x['sell']), 'vol' => round($x['buy'] + $x['sell'])], array_values($bars)),
+            'power' => array_slice($power, -60),
+            'live' => ['m2' => $window(120), 'm5' => $window(300)],
+            'samples' => count($samples),
+            'threshold_lots' => (int) round($threshold / $lot),
         ];
     }
 
@@ -668,7 +782,7 @@ class MarketDataService
     {
         $tf = in_array($tf, [1, 3, 5, 15, 60], true) ? $tf : 5;
 
-        return Cache::remember("tw.tech.$tf", $tf === 1 ? 8 : 15, function () use ($tf) {
+        $data = Cache::remember("tw.tech.$tf", $tf === 1 ? 8 : 15, function () use ($tf) {
             $candles = [];
             $futCandles = [];
             $source = 'free';
@@ -693,6 +807,17 @@ class MarketDataService
 
             return $this->computeTechnicals($candles, $futCandles, $tf, $source);
         });
+
+        // Order flow changes every few seconds, so it is added fresh on every call (it only reads the cache)
+        if (! empty($data['candles'])) {
+            try {
+                $data['flow'] = $this->flowFor($data['candles'], array_map(fn ($f) => [$f[0] - 19800, $f[1], $f[2], $f[3], $f[4], $f[5]], $data['fut_today'] ?? []), $tf);
+            } catch (Throwable) {
+                $data['flow'] = null;
+            }
+        }
+
+        return $data;
     }
 
     public function computeTechnicals(array $candles, array $futCandles, int $tf, string $source): array

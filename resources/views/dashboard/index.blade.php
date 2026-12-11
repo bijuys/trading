@@ -373,7 +373,7 @@
                 </div>
             </div>
             <div class="flex flex-wrap gap-x-4 gap-y-1 border-b border-slate-100 px-4 py-2 text-xs dark:border-white/5">
-                @foreach (['ema' => ['EMA 9/20/50', '#8b5cf6'], 'vwap' => ['VWAP', '#e11d48'], 'sma200' => ['SMA 200', '#64748b'], 'levels' => ['Support / Resistance', '#2563eb'], 'trend' => ['Trendlines', '#dc2626'], 'oi' => ['OI levels & max pain', '#059669'], 'pivots' => ['Pivots', '#94a3b8']] as $key => [$label, $color])
+                @foreach (['ema' => ['EMA 9/20/50', '#8b5cf6'], 'vwap' => ['VWAP', '#e11d48'], 'sma200' => ['SMA 200', '#64748b'], 'levels' => ['Support / Resistance', '#2563eb'], 'trend' => ['Trendlines', '#dc2626'], 'oi' => ['OI levels & max pain', '#059669'], 'pivots' => ['Pivots', '#94a3b8'], 'flow' => ['Order flow (who dominates)', 'linear-gradient(90deg,#2563eb,#dc2626)']] as $key => [$label, $color])
                     <label class="flex cursor-pointer select-none items-center gap-1.5">
                         <input type="checkbox" x-model="show.{{ $key }}" class="h-3.5 w-3.5 rounded border-slate-300 text-brand-600 focus:ring-0">
                         <span class="h-0.5 w-3 rounded" style="background: {{ $color }}"></span>{{ $label }}
@@ -381,11 +381,50 @@
                 @endforeach
             </div>
             <div class="relative">
-                <div x-ref="chart" class="h-[460px] w-full"></div>
+                @include('dashboard._flow_badge')
+                <div x-ref="chart" class="h-[520px] w-full"></div>
                 <div x-show="loading" class="absolute inset-0 flex items-center justify-center bg-white/60 text-sm t-muted dark:bg-ink-800/60">Loading chart…</div>
                 <div x-show="error && !loading" x-cloak class="absolute inset-x-4 top-4 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-500/10 dark:text-red-300" x-text="error"></div>
             </div>
-            <p class="border-t border-slate-100 px-4 py-2 text-[11px] t-muted dark:border-white/5">Levels and trendlines are drawn automatically from recent swing highs/lows — treat them as zones, not exact prices. Lower pane: RSI 14 (70/30).</p>
+            <p class="border-t border-slate-100 px-4 py-2 text-[11px] t-muted dark:border-white/5">Levels and trendlines are drawn automatically from recent swing highs/lows — treat them as zones, not exact prices. Panes below: RSI 14 (70/30), then order-flow delta per candle (blue = more buying, red = more selling; faded = estimated).
+                <x-help title="Order flow on the chart" align="left">
+                    Shows who is dominating, candle by candle, from the Nifty futures order book:
+                    <span class="mt-1 block"><b>Background tint</b> behind each candle — blue where buyers dominated, red where sellers did; deeper = more one-sided and heavier than usual volume.</span>
+                    <span class="mt-1 block"><b>Arrows</b> — power trades: a burst of at least the admin's "big order" size traded in one refresh. ▲ below a candle = aggressive buying, ▼ above = aggressive selling; bigger arrow = bigger burst (lots shown for the largest).</span>
+                    <span class="mt-1 block"><b>Delta pane</b> — buy volume minus sell volume for each candle.</span>
+                    <span class="mt-1 block"><b>Badge</b> — buyers' share of the volume traded in the last 2 and 5 minutes.</span>
+                    <span class="mt-1 block">Trades are classified by whether they hit the ask (buyer) or the bid (seller), read every few seconds while the dashboard is open; candles from before that use an estimate from the candle's shape. Needs the Fyers connection.</span>
+                </x-help></p>
+
+            {{-- Nifty commentary: latest 5-minute read, then the earlier ones --}}
+            <div id="commentary" class="scroll-mt-20 border-t border-slate-100 dark:border-white/5">
+                <div class="flex items-center justify-between gap-2 px-4 pb-2 pt-3">
+                    <h3 class="card-t flex items-center gap-2"><x-icon name="message" class="h-4 w-4 text-brand-600"/> Nifty commentary
+                        <x-help title="5-minute commentary" align="left">Written automatically after every 5-minute candle closes (09:20 to 15:30). It reads the candle, VWAP, RSI, moving averages, nearby levels and option data, then gives an overall tone (bullish / bearish / neutral). The newest read is on top; earlier ones are listed below it with a coloured dot for their tone. It is information, not a trade call.</x-help></h3>
+                    <span class="chip-blue">Auto · every candle</span>
+                </div>
+                <template x-if="comments[0]">
+                    <div class="mx-4 mb-3 rounded-xl border-l-4 bg-slate-50 px-4 py-3 text-sm leading-relaxed dark:bg-white/5"
+                         :class="comments[0].bias === 'bullish' ? 'border-l-emerald-500' : comments[0].bias === 'bearish' ? 'border-l-red-500' : 'border-l-slate-400'">
+                        <div class="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span class="capitalize" :class="comments[0].bias === 'bullish' ? 'chip-up' : comments[0].bias === 'bearish' ? 'chip-down' : 'chip-flat'" x-text="comments[0].bias"></span>
+                            <span class="font-semibold" x-text="'Latest · ' + comments[0].time + '–' + comments[0].close_time"></span>
+                            <span class="num ml-auto t-muted" x-text="fmt(comments[0].price) + (comments[0].change_pct !== null ? ' (' + pct(comments[0].change_pct) + ')' : '')"></span>
+                        </div>
+                        <p class="mt-1.5 text-slate-700 dark:text-slate-200" x-text="comments[0].body"></p>
+                    </div>
+                </template>
+                <p x-show="!comments.length" class="px-4 pb-4 text-sm t-muted" x-text="commentaryState?.market?.state === 'open' ? 'Writing the commentary for the latest 5-minute candle — it appears here within a minute.' : 'No commentary yet. It is written after every 5-minute candle closes, 09:20–15:30 IST on trading days.'"></p>
+                <ol x-show="comments.length > 1" class="max-h-72 overflow-y-auto border-t border-slate-100 scroll-thin dark:border-white/5">
+                    <template x-for="c in comments.slice(1)" :key="c.id">
+                        <li class="relative border-b border-slate-100 py-2.5 pl-8 pr-4 text-sm last:border-0 dark:border-white/5">
+                            <span class="absolute left-3 top-3.5 h-2.5 w-2.5 rounded-full" :class="c.bias === 'bullish' ? 'bg-emerald-500' : c.bias === 'bearish' ? 'bg-red-500' : 'bg-slate-400'"></span>
+                            <div class="flex items-center justify-between text-[11px]"><span class="font-semibold" x-text="c.time + '–' + c.close_time"></span><span class="num t-muted" x-text="fmt(c.price) + (c.change_pct !== null ? ' (' + pct(c.change_pct) + ')' : '')"></span></div>
+                            <p class="mt-0.5 leading-relaxed text-slate-600 dark:text-slate-300" x-text="c.body"></p>
+                        </li>
+                    </template>
+                </ol>
+            </div>
         </div>
 
         <div class="space-y-6">
@@ -439,21 +478,6 @@
                         </div>
                     </div>
                 </template>
-            </div>
-
-            {{-- Latest commentary --}}
-            <div class="card">
-                <div class="card-h"><h2 class="card-t flex items-center gap-2"><x-icon name="message" class="h-4 w-4 text-brand-600"/> Latest 5-min read <x-help title="5-minute commentary" align="right">Written automatically after every 5-minute candle closes (09:20 to 15:30). It reads the candle, VWAP, RSI, moving averages, nearby levels and option data, then gives an overall tone (bullish / bearish / neutral). It is information, not a trade call.</x-help></h2>
-                    <span class="text-[11px] t-muted" x-text="comments[0] ? comments[0].date + ' · ' + comments[0].time + '–' + comments[0].close_time : ''"></span></div>
-                <div class="card-b text-sm leading-relaxed">
-                    <template x-if="comments[0]">
-                        <div>
-                            <span class="mb-2 capitalize" :class="comments[0].bias === 'bullish' ? 'chip-up' : comments[0].bias === 'bearish' ? 'chip-down' : 'chip-flat'" x-text="comments[0].bias"></span>
-                            <p class="mt-2" x-text="comments[0].body"></p>
-                        </div>
-                    </template>
-                    <p x-show="!comments.length" class="t-muted" x-text="commentaryState?.market?.state === 'open' ? 'Writing the commentary for the latest 5-minute candle — it appears here within a minute.' : 'No commentary yet. It is written after every 5-minute candle closes, 09:20–15:30 IST on trading days.'"></p>
-                </div>
             </div>
         </div>
     </section>
@@ -821,22 +845,8 @@
         </div>
     </section>
 
-    {{-- ============ Commentary, FII/DII, Global ============ --}}
-    <section class="grid gap-6 xl:grid-cols-3">
-        <div id="commentary" class="card scroll-mt-20 xl:col-span-1">
-            <div class="card-h"><h2 class="card-t flex items-center gap-1.5">5-minute commentary <x-help title="Commentary timeline" align="left">Every 5-minute candle's commentary, newest first. The dot shows the tone: green bullish, red bearish, grey neutral. Use it to see how the market's story developed through the day.</x-help></h2><span class="chip-blue">Auto · every candle</span></div>
-            <ol class="max-h-[520px] space-y-0 overflow-y-auto scroll-thin">
-                <template x-for="c in comments" :key="c.id">
-                    <li class="relative border-b border-slate-100 py-3 pl-8 pr-4 text-sm dark:border-white/5">
-                        <span class="absolute left-3 top-4 h-2.5 w-2.5 rounded-full" :class="c.bias === 'bullish' ? 'bg-emerald-500' : c.bias === 'bearish' ? 'bg-red-500' : 'bg-slate-400'"></span>
-                        <div class="flex items-center justify-between text-[11px]"><span class="font-semibold" x-text="c.time + '–' + c.close_time"></span><span class="num t-muted" x-text="fmt(c.price) + (c.change_pct !== null ? ' (' + pct(c.change_pct) + ')' : '')"></span></div>
-                        <p class="mt-1 leading-relaxed text-slate-700 dark:text-slate-300" x-text="c.body"></p>
-                    </li>
-                </template>
-                <li x-show="!comments.length" class="p-6 text-center text-sm t-muted" x-text="commentaryState?.market?.state === 'open' ? 'Writing the first commentary — check back in a minute.' : 'No commentary yet.'"></li>
-            </ol>
-        </div>
-
+    {{-- ============ FII/DII, Global ============ --}}
+    <section class="grid gap-6 xl:grid-cols-2">
         <div id="fii" class="card scroll-mt-20">
             <div class="card-h"><h2 class="card-t flex items-center gap-1.5">FII / DII cash activity <x-help title="FII / DII" align="left">Net buying (+) or selling (−) in the cash market, in ₹ crore, published by NSE after market hours. FII = foreign investors, DII = Indian institutions (mutual funds, insurers). Sustained FII selling often weighs on Nifty; DII buying often cushions it.</x-help></h2><span class="text-[11px] t-muted" x-text="fii?.[0]?.date || ''"></span></div>
             <div class="card-b space-y-4">
