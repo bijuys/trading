@@ -111,8 +111,10 @@ class FyersClient
      */
     public function quotes(array $symbols): array
     {
-        $out = [];
-        foreach (array_chunk(array_values(array_unique($symbols)), 50) as $chunk) {
+        // Live WebSocket ticks first; only symbols the feed doesn't carry go to the REST API
+        $out = LiveFeed::quotes($symbols);
+        $missing = array_values(array_diff(array_unique($symbols), array_keys($out)));
+        foreach (array_chunk($missing, 50) as $chunk) {
             $json = $this->get('/quotes', ['symbols' => implode(',', $chunk)]);
             foreach ($json['d'] ?? [] as $row) {
                 $v = $row['v'] ?? [];
@@ -157,7 +159,33 @@ class FyersClient
     /** Market depth (top 5 bids/asks + total buy/sell quantity). */
     public function depth(string $symbol): ?array
     {
-        $json = $this->get('/depth', ['symbol' => $symbol, 'ohlcv_flag' => 1]);
+        $live = LiveFeed::depth($symbol);
+        $q = $live ? (LiveFeed::quotes([$symbol])[$symbol] ?? null) : null;
+        if ($live && $q) {
+            // The socket has no open interest: take it from REST at most once a minute
+            $oi = null;
+            try {
+                $rest = $this->restDepth($symbol, 60);
+                $oi = $rest['oi'] ?? null;
+            } catch (Throwable) {
+                // OI is optional
+            }
+
+            return [
+                'ltp' => $q['lp'], 'v' => $q['volume'], 'oi' => $oi,
+                'totalbuyqty' => $q['tbq'], 'totalsellqty' => $q['tsq'],
+                'bids' => array_map(fn ($b) => ['price' => $b[0], 'volume' => $b[1], 'ord' => $b[2] ?? 0], $live['bids']),
+                'ask' => array_map(fn ($b) => ['price' => $b[0], 'volume' => $b[1], 'ord' => $b[2] ?? 0], $live['asks']),
+                'live' => true,
+            ];
+        }
+
+        return $this->restDepth($symbol);
+    }
+
+    private function restDepth(string $symbol, ?int $ttl = null): ?array
+    {
+        $json = $this->get('/depth', ['symbol' => $symbol, 'ohlcv_flag' => 1], $ttl);
 
         return $json['d'][$symbol] ?? (is_array($json['d'] ?? null) ? reset($json['d']) : null) ?: null;
     }
@@ -181,15 +209,95 @@ class FyersClient
         return $res['data'] ?? null;
     }
 
-    private function get(string $path, array $params): array
+    /**
+     * Data-API GET with a short memory: the same request within $ttl seconds is answered from cache,
+     * and when the budget is used up the last good answer is returned instead of calling Fyers.
+     */
+    private function get(string $path, array $params, ?int $ttl = null): array
     {
-        return $this->request(rtrim(TwConfig::get('fyers.data_base'), '/').$path, $params);
+        $ttl ??= match ($path) {
+            '/history' => match ((string) ($params['resolution'] ?? '')) { '1' => 30, '2', '3', '5' => 60, default => 180 },
+            '/options-chain-v3' => 120,
+            '/quotes', '/depth' => 20,
+            default => 0,
+        };
+        $ttl = (int) round($ttl * self::pressure());
+        $key = 'tw.fyers.memo.'.md5($path.'|'.json_encode($params));
+        if ($ttl > 0 && ($hit = Cache::get($key)) !== null) {
+            return $hit;
+        }
+        try {
+            $json = $this->request(rtrim(TwConfig::get('fyers.data_base'), '/').$path, $params, true);
+        } catch (FyersRateLimited $e) {
+            if (($stale = Cache::get($key.'.last')) !== null) {
+                return $stale; // keep showing the last data rather than an error
+            }
+            throw $e;
+        }
+        if ($ttl > 0) {
+            Cache::put($key, $json, $ttl);
+            Cache::put($key.'.last', $json, now()->addHours(12));
+        }
+
+        return $json;
     }
 
-    private function request(string $url, array $params): array
+    /** 1 normally; stretches cache times as the day's data budget runs low. */
+    public static function pressure(): float
+    {
+        $used = (int) Cache::get('tw.fyers.rl.d.'.now('Asia/Kolkata')->format('Ymd'), 0);
+        $f = $used / max(1, TwConfig::int('fyers.limit_day', 4500));
+
+        return $f < 0.6 ? 1.0 : ($f < 0.8 ? 2.0 : 4.0);
+    }
+
+    /** Requests used today / this minute (for the admin page). */
+    public static function usage(): array
+    {
+        $t = time();
+
+        return [
+            'day' => (int) Cache::get('tw.fyers.rl.d.'.now('Asia/Kolkata')->format('Ymd'), 0),
+            'minute' => (int) Cache::get('tw.fyers.rl.m.'.intdiv($t, 60), 0),
+            'limit_day' => TwConfig::int('fyers.limit_day', 4500),
+            'limit_min' => TwConfig::int('fyers.limit_min', 40),
+            'cooldown' => Cache::has('tw.fyers.cooldown'),
+            'pressure' => self::pressure(),
+        ];
+    }
+
+    /** Count one data-API call against the per-second / per-minute / per-day budget, or refuse it. */
+    private function takeBudget(): void
+    {
+        if (Cache::has('tw.fyers.cooldown')) {
+            throw new FyersRateLimited('Fyers data limit reached — calls paused for a minute; showing the last data received.');
+        }
+        $day = 'tw.fyers.rl.d.'.now('Asia/Kolkata')->format('Ymd');
+        if ((int) Cache::get($day, 0) >= TwConfig::int('fyers.limit_day', 4500)) {
+            throw new FyersRateLimited('Today\'s Fyers data budget is used up — showing the last data received. Connect the live feed to avoid this.');
+        }
+        $min = 'tw.fyers.rl.m.'.intdiv(time(), 60);
+        if ((int) Cache::get($min, 0) >= TwConfig::int('fyers.limit_min', 40)) {
+            throw new FyersRateLimited('Fyers per-minute budget reached — showing the last data received.');
+        }
+        $sec = 'tw.fyers.rl.s.'.time();
+        if ((int) Cache::get($sec, 0) >= TwConfig::int('fyers.limit_sec', 4)) {
+            usleep((int) ((1 - fmod(microtime(true), 1)) * 1e6) + 30000); // wait for the next second
+            $sec = 'tw.fyers.rl.s.'.time();
+        }
+        foreach ([[$sec, 5], [$min, 120], [$day, 90000]] as [$k, $ttl]) {
+            Cache::add($k, 0, $ttl);
+            Cache::increment($k);
+        }
+    }
+
+    private function request(string $url, array $params, bool $dataApi = false): array
     {
         if (! $this->appId() || ! $this->token()) {
             throw new RuntimeException('Fyers is not connected.');
+        }
+        if ($dataApi) {
+            $this->takeBudget();
         }
 
         try {
@@ -207,6 +315,15 @@ class FyersClient
         $json = $res->json() ?? [];
         $code = (int) ($json['code'] ?? 0);
         $fyersMsg = (string) ($json['message'] ?? '');
+
+        // Rate limited: stop calling for 70 s (three per-minute breaches in a day get the account blocked until tomorrow)
+        if ($res->status() === 429 || $code === -429) {
+            Cache::put('tw.fyers.cooldown', true, 70);
+            Log::warning('Fyers rate limit hit', ['url' => $url, 'usage' => self::usage()]);
+            $msg = 'Fyers rate limit reached (code -429) — Tradingwise paused data calls for a minute. Connect the live feed (Admin → Settings) to stop polling quotes.';
+            Cache::put('tw.fyers.last_error', $msg, now()->addHours(12));
+            throw new FyersRateLimited($msg);
+        }
 
         // -8 / -15 / -16 / -17 / 401 => token expired or invalid
         if ($res->status() === 401 || in_array($code, [-8, -15, -16, -17], true)) {

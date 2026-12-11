@@ -86,6 +86,62 @@
         </div>
     </div>
 
+    {{-- ================= Live feed (Fyers WebSocket) ================= --}}
+    <div x-show="tab === 'fyers'" x-cloak class="mt-6 grid gap-6 xl:grid-cols-3">
+        <div class="card xl:col-span-2">
+            <div class="card-h"><h2 class="card-t">Live feed (Fyers WebSocket)</h2>
+                <span class="{{ $feed['live'] ? 'chip-up' : 'chip-down' }}">{{ $feed['live'] ? 'Streaming' : 'Not connected' }}</span></div>
+            <div class="card-b space-y-4 text-sm">
+                <p>Fyers now limits data requests to <b>50 a minute and 5,000 a day</b> on the Standard plan, and blocks the account for the day after three per-minute breaches. The live feed keeps one WebSocket open and streams every tick here, so prices, the futures order book and order flow need <b>no</b> data requests. Charts and option OI still use a few requests a minute.</p>
+                <dl class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div class="rounded-xl bg-slate-50 p-3 dark:bg-white/5"><dt class="text-[11px] t-muted">Last push</dt><dd class="font-semibold">{{ $feed['last'] ? \Carbon\Carbon::createFromTimestamp($feed['last'])->diffForHumans() : 'never' }}</dd></div>
+                    <div class="rounded-xl bg-slate-50 p-3 dark:bg-white/5"><dt class="text-[11px] t-muted">Symbols</dt><dd class="font-semibold">{{ $feed['symbols'] }}</dd></div>
+                    <div class="rounded-xl bg-slate-50 p-3 dark:bg-white/5"><dt class="text-[11px] t-muted">Ticks / minute</dt><dd class="font-semibold">{{ number_format($feed['ticks_per_min']) }}</dd></div>
+                    <div class="rounded-xl bg-slate-50 p-3 dark:bg-white/5"><dt class="text-[11px] t-muted">Order-flow prints today</dt><dd class="font-semibold">{{ number_format($feed['flow_today']) }}</dd></div>
+                </dl>
+
+                <div class="rounded-xl border border-slate-200 p-4 dark:border-white/10">
+                    <p class="font-semibold">1. Feed key</p>
+                    @if ($feedKeyNew)
+                        <p class="mt-1 text-xs t-muted">Copy it now — it won't be shown again.</p>
+                        <div class="mt-2 flex gap-2" x-data="{ c: false }">
+                            <input readonly value="{{ $feedKeyNew }}" class="input font-mono text-xs" @focus="$el.select()">
+                            <button type="button" class="btn-ghost btn-sm" @click="navigator.clipboard.writeText(@js($feedKeyNew)); c = true"><span x-text="c ? 'Copied' : 'Copy'">Copy</span></button>
+                        </div>
+                    @else
+                        <p class="mt-1 text-xs t-muted">{{ $feedKeySet ? 'A key is set. Create a new one if you lost it (the old one stops working).' : 'No key yet.' }}</p>
+                    @endif
+                    <form method="POST" action="{{ route('admin.settings.feed.key') }}" class="mt-2" onsubmit="return {{ $feedKeySet ? "confirm('Replace the feed key? The running feed must be updated with the new key.')" : 'true' }}">@csrf
+                        <button class="btn-primary btn-sm">{{ $feedKeySet ? 'Create a new key' : 'Create feed key' }}</button></form>
+                </div>
+
+                <div class="rounded-xl border border-slate-200 p-4 dark:border-white/10">
+                    <p class="font-semibold">2. Run the feed on a computer that stays on during market hours</p>
+                    <ol class="mt-1 list-decimal space-y-1 pl-5 text-xs">
+                        <li>Install Python 3.9+ (python.org; tick "Add to PATH" on Windows).</li>
+                        <li>Open the <code>feed</code> folder of the Tradingwise project (it's in the project files; copy it to that computer).</li>
+                        <li>Windows: double-click <code>run_feed.bat</code>. It creates <code>feed.ini</code> and opens it — enter <code>site = {{ url('/') }}</code> and the key, save, and double-click again. Linux / VPS: <code>./run_feed.sh</code>.</li>
+                        <li>Leave the window open. This page shows <b>Streaming</b> within a few seconds; the feed reconnects by itself when you reconnect Fyers each morning.</li>
+                    </ol>
+                    <p class="mt-2 text-[11px] t-muted">The feed gets your Fyers token from this site over HTTPS using the key, so keep the key private. Standard plan: 100 symbols per user — the feed uses about {{ config('tradingwise.feed.max_symbols') }} (indices, futures, ATM ± {{ config('tradingwise.feed.option_strikes') }} options, Nifty 50 stocks).</p>
+                </div>
+            </div>
+        </div>
+        <div class="card">
+            <div class="card-h"><h3 class="card-t">Fyers data requests</h3>
+                <span class="{{ $fyersUsage['cooldown'] ? 'chip-down' : 'chip-flat' }}">{{ $fyersUsage['cooldown'] ? 'Paused (limit hit)' : 'OK' }}</span></div>
+            <div class="card-b space-y-3 text-sm">
+                @foreach ([['Today', $fyersUsage['day'], $fyersUsage['limit_day']], ['This minute', $fyersUsage['minute'], $fyersUsage['limit_min']]] as [$lab, $used, $lim])
+                    <div>
+                        <p class="flex justify-between text-xs"><span>{{ $lab }}</span><span class="num">{{ number_format($used) }} / {{ number_format($lim) }}</span></p>
+                        <div class="mt-1 h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-white/10"><span class="block h-full rounded-full {{ $used / max(1, $lim) > 0.8 ? 'bg-red-500' : 'bg-brand-600' }}" style="width: {{ min(100, $used / max(1, $lim) * 100) }}%"></span></div>
+                    </div>
+                @endforeach
+                <p class="text-xs t-muted">Tradingwise keeps itself under these limits (set below Fyers' Standard plan; Prime users can raise them with <code>FYERS_LIMIT_MIN</code> / <code>FYERS_LIMIT_DAY</code> in .env). When a limit is near it re-uses recent data instead of calling Fyers{{ $fyersUsage['pressure'] > 1 ? ' — right now cache times are stretched ×'.$fyersUsage['pressure'] : '' }}.</p>
+            </div>
+        </div>
+    </div>
+
     {{-- ================= AI ================= --}}
     <div x-show="tab === 'ai'" x-cloak class="grid gap-6 xl:grid-cols-3" x-data="{ provider: @js(old('ai_provider', $v['ai.provider'])), defaults: @js($defaultModels) }">
         <form method="POST" action="{{ route('admin.settings.update') }}" class="card xl:col-span-2">

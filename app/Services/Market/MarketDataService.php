@@ -260,7 +260,7 @@ class MarketDataService
         $day = now('Asia/Kolkata')->format('Ymd');
         $tradesKey = 'tw.bigtrades.'.$day;
         $trades = Cache::get($tradesKey, []);
-        if ($prev && $vol > $prev['vol'] && ($prev['day'] ?? $day) === $day) {
+        if (! LiveFeed::isLive() && $prev && $vol > $prev['vol'] && ($prev['day'] ?? $day) === $day) {
             $dv = $vol - $prev['vol'];
             $side = self::aggressor($ltp, $prev);
             self::recordFlow($day, $ltp, $dv, $side);
@@ -416,7 +416,7 @@ class MarketDataService
      */
     public function volumes(): array
     {
-        return Cache::remember('tw.volumes', 60, function () {
+        return Cache::remember('tw.volumes', 300, function () { // 5-min: averages barely move, and Fyers' data budget is small
             $niftyFut = FyersClient::currentNiftyFuture();
             $items = [
                 'nifty' => ['fyers' => $niftyFut, 'yahoo' => '^NSEI', 'basis' => 'futures'],
@@ -529,7 +529,7 @@ class MarketDataService
 
     public function minis(): array
     {
-        return Cache::remember('tw.minis', 60, function () {
+        return Cache::remember('tw.minis', 120, function () {
             $items = [
                 'banknifty' => ['label' => 'BANK NIFTY', 'fyers' => TwConfig::get('symbols.banknifty'), 'yahoo' => '^NSEBANK'],
                 'sensex' => ['label' => 'SENSEX', 'fyers' => TwConfig::get('symbols.sensex'), 'yahoo' => '^BSESN'],
@@ -700,7 +700,7 @@ class MarketDataService
     /** Option-chain analytics (PCR, max pain, OI levels). Cached 60s. */
     public function options(): ?array
     {
-        return Cache::remember('tw.options', 60, function () {
+        $data = Cache::remember('tw.options', 60, function () {
             $chain = null;
             if ($this->fyers->isConnected()) {
                 try {
@@ -718,6 +718,11 @@ class MarketDataService
 
             return $a + ['hour' => $this->oiChangeOverLastHour($a)];
         });
+        if ($data) {
+            Cache::put('tw.options.last', $data, now()->addDay()); // the live feed picks its ATM options from this
+        }
+
+        return $data;
     }
 
     /** Store a total-OI reading during market hours (at most one every 2 minutes). */
@@ -807,6 +812,21 @@ class MarketDataService
 
             return $this->computeTechnicals($candles, $futCandles, $tf, $source);
         });
+
+        // With the live feed, the forming candle follows every tick (history is only re-read once a minute)
+        if (! empty($data['candles']) && ($q = LiveFeed::quotes([TwConfig::get('symbols.nifty')])[TwConfig::get('symbols.nifty')] ?? null)) {
+            $n = count($data['candles']);
+            $last = $data['candles'][$n - 1];
+            $now = time() + 19800;
+            $period = $tf * 60;
+            if ($now < $last['time'] + $period) {
+                $data['candles'][$n - 1] = ['time' => $last['time'], 'open' => $last['open'], 'high' => max($last['high'], $q['lp']), 'low' => min($last['low'], $q['lp']), 'close' => $q['lp']];
+            } elseif ($now - $last['time'] < 2 * $period + 600 && gmdate('Y-m-d', $now) === gmdate('Y-m-d', $last['time'])) {
+                $t = $last['time'] + intdiv($now - $last['time'], $period) * $period;
+                $data['candles'][] = ['time' => $t, 'open' => $last['close'], 'high' => max($last['close'], $q['lp']), 'low' => min($last['close'], $q['lp']), 'close' => $q['lp']];
+            }
+            $data['live'] = true;
+        }
 
         // Order flow changes every few seconds, so it is added fresh on every call (it only reads the cache)
         if (! empty($data['candles'])) {

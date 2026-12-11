@@ -1,0 +1,6 @@
+; Copy this file to feed.ini and fill in both lines.
+[feed]
+; your Tradingwise address
+site = https://your-tradingwise-site
+; Admin → Settings → Live feed → feed key
+key = paste-your-feed-key-here

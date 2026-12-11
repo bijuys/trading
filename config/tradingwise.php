@@ -21,6 +21,19 @@ return [
         'access_token' => env('FYERS_ACCESS_TOKEN'), // optional: paste a token generated elsewhere
         'api_base' => env('FYERS_API_BASE', 'https://api-t1.fyers.in/api/v3'),
         'data_base' => env('FYERS_DATA_BASE', 'https://api-t1.fyers.in/data'),
+        // Data-API budget kept below Fyers' Standard plan (5/s, 50/min, 5,000/day since 16 Oct 2026).
+        // Prime plan users can raise these (10/s, 500/min, 5,00,000/day) in .env.
+        'limit_sec' => (int) env('FYERS_LIMIT_SEC', 4),
+        'limit_min' => (int) env('FYERS_LIMIT_MIN', 40),
+        'limit_day' => (int) env('FYERS_LIMIT_DAY', 4500),
+    ],
+
+    // Live WebSocket feed: the tw_feed.py collector streams Fyers ticks into the site (Admin → Settings → Live feed)
+    'feed' => [
+        'key' => env('FEED_KEY'),                         // shared secret the collector sends; set in admin
+        'max_symbols' => (int) env('FEED_MAX_SYMBOLS', 95), // Standard plan: 100 symbols per user
+        'option_strikes' => (int) env('FEED_OPTION_STRIKES', 5), // ATM ± this many strikes, CE + PE
+        'fresh_seconds' => 15,                            // ticks older than this are treated as stale
     ],
 
     'symbols' => [

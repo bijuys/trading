@@ -7,6 +7,7 @@ use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\Api\FeedController;
 use App\Http\Controllers\BrokerController;
 use App\Http\Controllers\JournalController;
 use App\Http\Controllers\ProfileController;
@@ -103,6 +104,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::put('/settings', [Admin\SettingController::class, 'update'])->name('settings.update');
     Route::delete('/settings/secret', [Admin\SettingController::class, 'clearSecret'])->name('settings.secret.clear');
     Route::post('/settings/ai-test', [Admin\SettingController::class, 'aiTest'])->name('settings.ai.test');
+    Route::post('/settings/feed-key', [Admin\SettingController::class, 'feedKey'])->name('settings.feed.key');
 
     Route::get('/fyers/connect', [Admin\SettingController::class, 'fyersConnect'])->name('fyers.connect');
     Route::get('/fyers/callback', [Admin\SettingController::class, 'fyersCallback'])->name('fyers.callback');
@@ -121,3 +123,10 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::patch('/content/{type}/{id}/toggle', [Admin\ContentController::class, 'toggle'])->name('content.toggle');
     Route::delete('/content/{type}/{id}', [Admin\ContentController::class, 'destroy'])->name('content.destroy');
 });
+
+// Live feed collector (tw_feed.py): key-authenticated (CSRF excluded in bootstrap/app.php)
+Route::prefix('api/feed')->name('feed.')
+    ->group(function () {
+        Route::get('/config', [FeedController::class, 'config'])->middleware('throttle:30,1')->name('config');
+        Route::post('/ingest', [FeedController::class, 'ingest'])->middleware('throttle:200,1')->name('ingest');
+    });

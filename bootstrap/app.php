@@ -19,6 +19,10 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
         $middleware->redirectGuestsTo(fn () => route('login'));
         $middleware->redirectUsersTo(fn () => route('dashboard'));
+        // The live-feed collector authenticates with its own key, not a browser session
+        method_exists($middleware, 'preventRequestForgery')
+            ? $middleware->preventRequestForgery(except: ['api/feed/*'])
+            : $middleware->validateCsrfTokens(except: ['api/feed/*']);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

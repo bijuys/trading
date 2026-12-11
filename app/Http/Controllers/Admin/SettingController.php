@@ -52,7 +52,22 @@ class SettingController extends Controller
             'fyersLastError' => Cache::get('tw.fyers.last_error'),
             'aiConfigured' => $ai->isConfigured(),
             'defaultModels' => config('tradingwise.default_models'),
+            'feed' => \App\Services\Market\LiveFeed::status(),
+            'feedKeySet' => $has('feed.key'),
+            'feedKeyNew' => session('feed_key_new'),
+            'fyersUsage' => FyersClient::usage(),
         ]);
+    }
+
+    /** Create (or replace) the key the tw_feed.py collector uses. Shown once. */
+    public function feedKey(Request $request)
+    {
+        $key = 'twf_'.\Illuminate\Support\Str::random(40);
+        TwConfig::set('feed.key', $key);
+
+        return redirect()->route('admin.settings.edit', ['tab' => 'fyers'])
+            ->with('feed_key_new', $key)
+            ->with('status', 'New feed key created. Put it in feed.ini on the computer that runs the live feed — any old key stops working.');
     }
 
     public function update(Request $request)

@@ -11,7 +11,7 @@ use App\Models\Setting;
 class TwConfig
 {
     /** Keys holding credentials: encrypted in the DB and never echoed back to the browser. */
-    public const SECRET_KEYS = ['fyers.secret_key', 'fyers.access_token', 'ai.api_key'];
+    public const SECRET_KEYS = ['fyers.secret_key', 'fyers.access_token', 'ai.api_key', 'feed.key'];
 
     public static function get(string $key, mixed $default = null): mixed
     {
