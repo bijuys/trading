@@ -583,13 +583,21 @@
                 <p class="text-xs t-muted">Choose a fresh starting virtual capital. Any open simulated positions will be closed.</p>
                 <div class="grid grid-cols-2 gap-2">
                     @foreach ([500000 => '₹5,00,000', 1000000 => '₹10,00,000', 2500000 => '₹25,00,000', 5000000 => '₹50,00,000'] as $amt => $label)
-                        <button type="button" @click="resetForm.capital = {{ $amt }}"
+                        <button type="button" @click="resetForm.capital = {{ $amt }}; resetError = null"
                                 class="rounded-xl border px-3 py-2 text-sm font-semibold num transition"
-                                :class="resetForm.capital === {{ $amt }} ? 'border-brand-600 bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300' : 'border-slate-200 dark:border-white/10'">
+                                :class="+resetForm.capital === {{ $amt }} ? 'border-brand-600 bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300' : 'border-slate-200 dark:border-white/10'">
                             {{ $label }}
                         </button>
                     @endforeach
                 </div>
+                <div>
+                    <label class="label">Or enter custom amount (₹)</label>
+                    <input type="number" step="1" min="1000" max="1000000000" required
+                           x-model.number="resetForm.capital" @input="resetError = null"
+                           class="input num" placeholder="e.g. 250000">
+                    <p class="mt-1 text-[11px] t-muted">Min ₹1,000 · Max ₹100,00,00,000</p>
+                </div>
+                <p x-show="resetError" x-cloak class="text-xs font-medium text-red-600 dark:text-red-400" x-text="resetError"></p>
                 <label class="flex items-center gap-2 text-xs">
                     <input type="checkbox" x-model="resetForm.clear_history" class="rounded border-slate-300 text-brand-600 focus:ring-brand-500">
                     Also clear closed paper trade history (journaled trades remain safe in your Journal)

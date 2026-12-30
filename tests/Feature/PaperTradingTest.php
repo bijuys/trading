@@ -211,13 +211,17 @@ class PaperTradingTest extends TestCase
         $user = $this->approvedUser();
 
         $this->actingAs($user)->postJson(route('paper.reset'), [
-            'capital' => 500000,
+            'capital' => 275000,
             'clear_history' => true,
         ])->assertOk();
 
         $account = PaperAccount::forUser($user)->fresh();
-        $this->assertEquals(500000, $account->starting_capital);
-        $this->assertEquals(500000, $account->cash_balance);
+        $this->assertEquals(275000, $account->starting_capital);
+        $this->assertEquals(275000, $account->cash_balance);
         $this->assertEquals(1, $account->reset_count);
+
+        $this->actingAs($user)->postJson(route('paper.reset'), [
+            'capital' => 500,
+        ])->assertStatus(422);
     }
 }

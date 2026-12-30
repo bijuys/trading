@@ -125,7 +125,7 @@ class PaperTradingController extends Controller
     public function reset(Request $request)
     {
         $data = $request->validate([
-            'capital' => ['required', 'numeric', 'min:50000', 'max:100000000'],
+            'capital' => ['required', 'numeric', 'min:1000', 'max:1000000000'],
             'clear_history' => ['nullable', 'boolean'],
         ]);
 

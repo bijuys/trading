@@ -1048,6 +1048,7 @@ Alpine.data('paperTrading', (cfg) => ({
     editForm: { stop_loss: '', target: '' },
     editError: null,
     resetOpen: false,
+    resetError: null,
     resetForm: { capital: 1000000, clear_history: false },
     ...window.tw,
 
@@ -1276,13 +1277,20 @@ Alpine.data('paperTrading', (cfg) => ({
     },
 
     async submitReset() {
+        this.resetError = null;
+        const cap = +this.resetForm.capital;
+        if (!Number.isFinite(cap) || cap < 1000 || cap > 1000000000) {
+            this.resetError = 'Enter a valid amount between ₹1,000 and ₹100,00,00,000.';
+            return;
+        }
         try {
-            const r = await api(cfg.urls.reset, { method: 'POST', body: JSON.stringify(this.resetForm) });
+            const r = await api(cfg.urls.reset, { method: 'POST', body: JSON.stringify({ ...this.resetForm, capital: cap }) });
             this.toast(r.message || 'Paper account reset.');
             this.resetOpen = false;
             await this.loadState();
         } catch (e) {
-            this.toast(e.message, 'error');
+            const firstErr = e.data?.errors ? Object.values(e.data.errors).flat()[0] : null;
+            this.resetError = firstErr || e.message;
         }
     },
 }));
