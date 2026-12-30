@@ -82,17 +82,90 @@
                     <span x-text="market.source === 'fyers' ? 'Fyers Live' : (market.spot > 0 ? 'Delayed / Free' : 'Offline')"></span>
                 </p>
             </div>
-            <button @click="resetOpen = true" class="btn-ghost btn-sm w-full">
-                <x-icon name="refresh" class="h-3.5 w-3.5"/> Reset funds
-            </button>
+            <div class="flex items-center gap-1.5">
+                <button @click="openOrder()" class="btn-primary btn-sm flex-1 whitespace-nowrap">
+                    <x-icon name="plus" class="h-3.5 w-3.5"/> New order
+                </button>
+                <button @click="resetOpen = true" class="btn-ghost btn-sm" title="Reset funds">
+                    <x-icon name="refresh" class="h-3.5 w-3.5"/>
+                </button>
+            </div>
         </div>
     </div>
 
-    {{-- Main trading desk: Chart + Option Chain/OI Chart (left) | Order Ticket (right) --}}
-    <div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
+    {{-- Open Positions (prominently pinned at top so running trades are always visible) --}}
+    <div class="card overflow-hidden" :class="openTrades.length > 0 ? 'ring-1 ring-emerald-500/30 dark:ring-emerald-400/25' : ''">
+        <div class="card-h">
+            <div class="flex items-center gap-2">
+                <span x-show="openTrades.length > 0" class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                <span class="card-t">Open positions</span>
+                <span class="num" :class="openTrades.length > 0 ? 'chip-up' : 'chip-flat'" x-text="openTrades.length"></span>
+                <span x-show="openTrades.length === 0" class="hidden text-xs t-muted sm:inline">· No running trades</span>
+            </div>
+            <div class="flex items-center gap-2.5">
+                <span x-show="openTrades.length > 0" class="num text-xs font-bold" :class="tone(account.unrealized_pnl)" x-text="'M2M: ' + inrSigned(account.unrealized_pnl)"></span>
+                <button @click="openOrder('futures')" class="btn-ghost btn-sm py-1 px-2.5 text-[11px]">
+                    <x-icon name="plus" class="h-3 w-3"/> Nifty Futures
+                </button>
+            </div>
+        </div>
+        <div x-show="openTrades.length > 0" class="overflow-x-auto scroll-thin">
+            <table class="tbl text-xs">
+                <thead>
+                    <tr>
+                        <th>Instrument</th>
+                        <th>Side</th>
+                        <th class="text-right">Qty</th>
+                        <th class="text-right">Entry</th>
+                        <th class="text-right">LTP</th>
+                        <th class="text-right">Stop loss</th>
+                        <th class="text-right">Target</th>
+                        <th class="text-right">Unrealized P&amp;L</th>
+                        <th class="text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="tr in openTrades" :key="tr.id">
+                        <tr>
+                            <td>
+                                <p class="font-semibold" x-text="tr.instrument_name"></p>
+                                <p class="text-[10px] t-muted" x-text="tr.entry_at"></p>
+                            </td>
+                            <td>
+                                <span :class="tr.direction === 'buy' ? 'chip-up' : 'chip-down'" class="uppercase" x-text="tr.direction"></span>
+                            </td>
+                            <td class="num text-right" x-text="tr.quantity + ' (' + tr.lots + 'L)'"></td>
+                            <td class="num text-right" x-text="'₹' + fmt(tr.entry_price, 2)"></td>
+                            <td class="num text-right font-semibold" x-text="'₹' + fmt(tr.ltp, 2)"></td>
+                            <td class="num text-right" :class="tr.stop_loss ? 't-down font-medium' : 't-muted'" x-text="tr.stop_loss ? '₹' + fmt(tr.stop_loss, 2) : '—'"></td>
+                            <td class="num text-right" :class="tr.target ? 't-up font-medium' : 't-muted'" x-text="tr.target ? '₹' + fmt(tr.target, 2) : '—'"></td>
+                            <td class="num text-right font-bold">
+                                <span :class="tone(tr.unrealized_pnl)" x-text="inrSigned(tr.unrealized_pnl)"></span>
+                                <span class="block text-[10px] font-normal" :class="tone(tr.unrealized_pct)" x-text="tr.unrealized_pct !== null ? ((tr.unrealized_pct >= 0 ? '+' : '') + fmt(tr.unrealized_pct, 2) + '%') : ''"></span>
+                            </td>
+                            <td class="text-right whitespace-nowrap">
+                                <div class="inline-flex items-center gap-1.5">
+                                    <button @click="openEdit(tr)" class="btn-ghost btn-sm py-1 px-2 text-[11px]">SL / TP</button>
+                                    <button @click="exitTrade(tr)" class="btn-danger btn-sm py-1 px-2.5 text-[11px]">Exit</button>
+                                    <template x-if="!tr.journal_trade_id">
+                                        <button @click="addToJournal(tr)" class="btn-primary btn-sm py-1 px-2 text-[11px]" title="Add to Trade Journal">
+                                            <x-icon name="book" class="h-3 w-3"/> Journal
+                                        </button>
+                                    </template>
+                                    <template x-if="tr.journal_trade_id">
+                                        <a :href="cfg.urls.journalIndex" class="chip-up py-1 px-2 text-[11px]">Journaled ✓</a>
+                                    </template>
+                                </div>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
 
-        {{-- Left column --}}
-        <div class="space-y-5 lg:col-span-8">
+    {{-- Full-width Trading Desk: Chart + Option Chain / OI Charts --}}
+    <div class="space-y-5">
 
             {{-- Live Nifty Chart --}}
             <div class="card overflow-hidden" x-data="liveChart(@js($chartCfg))">
@@ -271,208 +344,146 @@
                     </template>
                 </div>
             </div>
-        </div>
+    </div>
 
-        {{-- Right column: Order Ticket --}}
-        <div class="lg:col-span-4">
-            <div class="card sticky top-20 overflow-hidden">
-                <div class="card-h">
+    {{-- Place Paper Order Modal --}}
+    <div x-show="orderOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @keydown.escape.window="orderOpen = false">
+        <div class="card w-full max-w-md overflow-hidden shadow-2xl" @click.outside="orderOpen = false">
+            <div class="card-h">
+                <div class="flex items-center gap-2">
                     <span class="card-t">Place paper order</span>
-                    <span class="num text-xs font-semibold t-muted" x-text="'Spot: ' + (market.spot > 0 ? fmt(market.spot, 2) : '—')"></span>
+                    <span class="num text-[11px] font-semibold t-muted" x-text="'Spot: ' + (market.spot > 0 ? fmt(market.spot, 2) : '—')"></span>
                 </div>
-                <form @submit.prevent="submitOrder()" class="card-b space-y-4">
-                    {{-- Segment toggle --}}
-                    <div class="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-white/5">
-                        <button type="button" @click="setSegment('futures')"
-                                class="rounded-lg py-1.5 text-xs font-semibold transition"
-                                :class="order.segment === 'futures' ? 'bg-white text-slate-900 shadow-sm dark:bg-ink-700 dark:text-white' : 't-muted'">
-                            Nifty Futures
-                        </button>
-                        <button type="button" @click="setSegment('options')"
-                                class="rounded-lg py-1.5 text-xs font-semibold transition"
-                                :class="order.segment === 'options' ? 'bg-white text-slate-900 shadow-sm dark:bg-ink-700 dark:text-white' : 't-muted'">
-                            Nifty Options
-                        </button>
-                    </div>
+                <button @click="orderOpen = false" class="t-muted hover:text-slate-900 dark:hover:text-white"><x-icon name="close" class="h-4 w-4"/></button>
+            </div>
+            <form @submit.prevent="submitOrder()" class="card-b space-y-4">
+                {{-- Segment toggle --}}
+                <div class="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-white/5">
+                    <button type="button" @click="setSegment('futures')"
+                            class="rounded-lg py-1.5 text-xs font-semibold transition"
+                            :class="order.segment === 'futures' ? 'bg-white text-slate-900 shadow-sm dark:bg-ink-700 dark:text-white' : 't-muted'">
+                        Nifty Futures
+                    </button>
+                    <button type="button" @click="setSegment('options')"
+                            class="rounded-lg py-1.5 text-xs font-semibold transition"
+                            :class="order.segment === 'options' ? 'bg-white text-slate-900 shadow-sm dark:bg-ink-700 dark:text-white' : 't-muted'">
+                        Nifty Options
+                    </button>
+                </div>
 
-                    {{-- Side toggle --}}
-                    <div class="grid grid-cols-2 gap-2">
-                        <button type="button" @click="order.direction = 'buy'"
-                                class="rounded-xl border-2 py-2 text-sm font-bold transition"
-                                :class="order.direction === 'buy'
-                                    ? 'border-emerald-600 bg-emerald-600 text-white'
-                                    : 'border-slate-200 text-slate-600 hover:border-emerald-300 dark:border-white/10 dark:text-slate-300'">
-                            BUY
-                        </button>
-                        <button type="button" @click="order.direction = 'sell'"
-                                class="rounded-xl border-2 py-2 text-sm font-bold transition"
-                                :class="order.direction === 'sell'
-                                    ? 'border-red-600 bg-red-600 text-white'
-                                    : 'border-slate-200 text-slate-600 hover:border-red-300 dark:border-white/10 dark:text-slate-300'">
-                            SELL
-                        </button>
-                    </div>
+                {{-- Side toggle --}}
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" @click="order.direction = 'buy'"
+                            class="rounded-xl border-2 py-2 text-sm font-bold transition"
+                            :class="order.direction === 'buy'
+                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                : 'border-slate-200 text-slate-600 hover:border-emerald-300 dark:border-white/10 dark:text-slate-300'">
+                        BUY
+                    </button>
+                    <button type="button" @click="order.direction = 'sell'"
+                            class="rounded-xl border-2 py-2 text-sm font-bold transition"
+                            :class="order.direction === 'sell'
+                                ? 'border-red-600 bg-red-600 text-white'
+                                : 'border-slate-200 text-slate-600 hover:border-red-300 dark:border-white/10 dark:text-slate-300'">
+                        SELL
+                    </button>
+                </div>
 
-                    {{-- Selected Instrument --}}
-                    <div class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-white/10 dark:bg-white/[0.03]">
-                        <div class="flex items-center justify-between gap-2">
-                            <div>
-                                <p class="text-[11px] font-semibold uppercase tracking-wide t-muted" x-text="order.segment === 'futures' ? 'Contract' : 'Selected option'"></p>
-                                <p class="mt-0.5 text-sm font-bold" x-text="selectedLabel"></p>
-                            </div>
-                            <div class="text-right">
-                                <p class="text-[11px] uppercase t-muted">Live LTP</p>
-                                <p class="num text-base font-bold" x-text="liveOrderPrice > 0 ? '₹' + fmt(liveOrderPrice, 2) : '—'"></p>
-                            </div>
-                        </div>
-                    </div>
-
-                    {{-- Options strike/type picker --}}
-                    <div x-show="order.segment === 'options'" class="grid grid-cols-2 gap-3">
+                {{-- Selected Instrument --}}
+                <div class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-white/10 dark:bg-white/[0.03]">
+                    <div class="flex items-center justify-between gap-2">
                         <div>
-                            <label class="label">Strike</label>
-                            <input type="number" step="50" x-model.number="order.strike" @input="syncOptionFromInputs()" class="input num" placeholder="e.g. 24000">
+                            <p class="text-[11px] font-semibold uppercase tracking-wide t-muted" x-text="order.segment === 'futures' ? 'Contract' : 'Selected option'"></p>
+                            <p class="mt-0.5 text-sm font-bold" x-text="selectedLabel"></p>
                         </div>
-                        <div>
-                            <label class="label">Option type</label>
-                            <select x-model="order.option_type" @change="syncOptionFromInputs()" class="input">
-                                <option value="CE">CE (Call)</option>
-                                <option value="PE">PE (Put)</option>
-                            </select>
+                        <div class="text-right">
+                            <p class="text-[11px] uppercase t-muted">Live LTP</p>
+                            <p class="num text-base font-bold" x-text="liveOrderPrice > 0 ? '₹' + fmt(liveOrderPrice, 2) : '—'"></p>
                         </div>
                     </div>
+                </div>
 
-                    {{-- Lots & quantity --}}
+                {{-- Options strike/type picker --}}
+                <div x-show="order.segment === 'options'" class="grid grid-cols-2 gap-3">
                     <div>
-                        <div class="flex items-center justify-between">
-                            <label class="label mb-0">Lots</label>
-                            <span class="num text-[11px] t-muted" x-text="qty + ' qty (' + lotSize + ' / lot)'"></span>
-                        </div>
-                        <div class="mt-1 flex items-center gap-2">
-                            <button type="button" @click="order.lots = Math.max(1, (order.lots || 1) - 1)" class="btn-ghost btn-sm h-9 w-9 p-0 text-base">−</button>
-                            <input type="number" min="1" max="500" x-model.number="order.lots" class="input num text-center font-bold">
-                            <button type="button" @click="order.lots = Math.min(500, (order.lots || 1) + 1)" class="btn-ghost btn-sm h-9 w-9 p-0 text-base">+</button>
-                        </div>
+                        <label class="label">Strike</label>
+                        <input type="number" step="50" x-model.number="order.strike" @input="syncOptionFromInputs()" class="input num" placeholder="e.g. 24000">
                     </div>
-
-                    {{-- Manual entry price only if live price unavailable --}}
-                    <div x-show="liveOrderPrice <= 0" x-cloak>
-                        <label class="label">Simulation entry price (₹)</label>
-                        <input type="number" step="0.05" min="0.05" x-model="order.entry_price" class="input num" placeholder="Live LTP unavailable — enter price">
-                    </div>
-
-                    {{-- Stop Loss & Target --}}
-                    <div class="grid grid-cols-2 gap-3">
-                        <div>
-                            <label class="label">Stop loss (₹)</label>
-                            <input type="number" step="0.05" min="0.05" x-model="order.stop_loss" class="input num" placeholder="Optional">
-                        </div>
-                        <div>
-                            <label class="label">Target (₹)</label>
-                            <input type="number" step="0.05" min="0.05" x-model="order.target" class="input num" placeholder="Optional">
-                        </div>
-                    </div>
-
-                    {{-- Live Risk / Reward preview --}}
-                    <div x-show="rrPreview" x-cloak class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-[11px] dark:bg-white/[0.04]">
-                        <span x-show="rrPreview?.risk !== null" class="num t-down font-semibold" x-text="'Risk: −₹' + fmt(rrPreview.risk, 0)"></span>
-                        <span x-show="rrPreview?.reward !== null" class="num t-up font-semibold" x-text="'Reward: +₹' + fmt(rrPreview.reward, 0)"></span>
-                        <span x-show="rrPreview?.ratio !== null" class="num font-bold chip-blue" x-text="'R:R 1:' + rrPreview.ratio"></span>
-                    </div>
-
-                    {{-- Notes --}}
                     <div>
-                        <label class="label">Setup / notes (optional)</label>
-                        <textarea x-model="order.notes" rows="2" class="input text-xs" placeholder="Why are you taking this trade? Saved when added to journal."></textarea>
+                        <label class="label">Option type</label>
+                        <select x-model="order.option_type" @change="syncOptionFromInputs()" class="input">
+                            <option value="CE">CE (Call)</option>
+                            <option value="PE">PE (Put)</option>
+                        </select>
                     </div>
+                </div>
 
-                    {{-- Margin estimate --}}
-                    <div class="flex items-center justify-between border-t border-slate-100 pt-3 text-xs dark:border-white/10">
-                        <span class="t-muted">Est. margin required</span>
-                        <span class="num font-bold" x-text="inr(estimatedMargin)"></span>
+                {{-- Lots & quantity --}}
+                <div>
+                    <div class="flex items-center justify-between">
+                        <label class="label mb-0">Lots</label>
+                        <span class="num text-[11px] t-muted" x-text="qty + ' qty (' + lotSize + ' / lot)'"></span>
                     </div>
+                    <div class="mt-1 flex items-center gap-2">
+                        <button type="button" @click="order.lots = Math.max(1, (order.lots || 1) - 1)" class="btn-ghost btn-sm h-9 w-9 p-0 text-base">−</button>
+                        <input type="number" min="1" max="500" x-model.number="order.lots" class="input num text-center font-bold">
+                        <button type="button" @click="order.lots = Math.min(500, (order.lots || 1) + 1)" class="btn-ghost btn-sm h-9 w-9 p-0 text-base">+</button>
+                    </div>
+                </div>
 
-                    <p x-show="orderError" x-cloak class="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:bg-red-500/10 dark:text-red-300" x-text="orderError"></p>
+                {{-- Manual entry price only if live price unavailable --}}
+                <div x-show="liveOrderPrice <= 0" x-cloak>
+                    <label class="label">Simulation entry price (₹)</label>
+                    <input type="number" step="0.05" min="0.05" x-model="order.entry_price" class="input num" placeholder="Live LTP unavailable — enter price">
+                </div>
 
+                {{-- Stop Loss & Target --}}
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="label">Stop loss (₹)</label>
+                        <input type="number" step="0.05" min="0.05" x-model="order.stop_loss" class="input num" placeholder="Optional">
+                    </div>
+                    <div>
+                        <label class="label">Target (₹)</label>
+                        <input type="number" step="0.05" min="0.05" x-model="order.target" class="input num" placeholder="Optional">
+                    </div>
+                </div>
+
+                {{-- Live Risk / Reward preview --}}
+                <div x-show="rrPreview" x-cloak class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-[11px] dark:bg-white/[0.04]">
+                    <span x-show="rrPreview?.risk !== null" class="num t-down font-semibold" x-text="'Risk: −₹' + fmt(rrPreview.risk, 0)"></span>
+                    <span x-show="rrPreview?.reward !== null" class="num t-up font-semibold" x-text="'Reward: +₹' + fmt(rrPreview.reward, 0)"></span>
+                    <span x-show="rrPreview?.ratio !== null" class="num font-bold chip-blue" x-text="'R:R 1:' + rrPreview.ratio"></span>
+                </div>
+
+                {{-- Notes --}}
+                <div>
+                    <label class="label">Setup / notes (optional)</label>
+                    <textarea x-model="order.notes" rows="2" class="input text-xs" placeholder="Why are you taking this trade? Saved when added to journal."></textarea>
+                </div>
+
+                {{-- Margin estimate --}}
+                <div class="flex items-center justify-between border-t border-slate-100 pt-3 text-xs dark:border-white/10">
+                    <span class="t-muted">Est. margin required</span>
+                    <span class="num font-bold" x-text="inr(estimatedMargin)"></span>
+                </div>
+
+                <p x-show="orderError" x-cloak class="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:bg-red-500/10 dark:text-red-300" x-text="orderError"></p>
+
+                <div class="flex gap-2">
+                    <button type="button" @click="orderOpen = false" class="btn-ghost w-24">Cancel</button>
                     <button type="submit" :disabled="submitting"
-                            class="w-full rounded-xl py-2.5 text-sm font-bold text-white transition disabled:opacity-60"
+                            class="flex-1 rounded-xl py-2.5 text-sm font-bold text-white transition disabled:opacity-60"
                             :class="order.direction === 'buy' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'">
                         <span x-show="!submitting" x-text="(order.direction === 'buy' ? 'BUY ' : 'SELL ') + order.lots + ' LOT' + (order.lots > 1 ? 'S' : '') + ' · ' + selectedShort"></span>
                         <span x-show="submitting">Placing order…</span>
                     </button>
+                </div>
 
-                    <p class="text-center text-[11px] t-muted">
-                        SL &amp; target auto-trigger on live price ticks while this page is open or refreshed.
-                    </p>
-                </form>
-            </div>
-        </div>
-    </div>
-
-    {{-- Open Positions --}}
-    <div class="card overflow-hidden">
-        <div class="card-h">
-            <div class="flex items-center gap-2">
-                <span class="card-t">Open positions</span>
-                <span class="chip-blue num" x-text="openTrades.length"></span>
-            </div>
-            <span class="num text-xs font-semibold" :class="tone(account.unrealized_pnl)" x-text="'M2M: ' + inrSigned(account.unrealized_pnl)"></span>
-        </div>
-        <div x-show="openTrades.length === 0" class="p-8 text-center text-sm t-muted">
-            No open paper positions. Select a Nifty Future or click <b>B</b> / <b>S</b> in the option chain to take a trade.
-        </div>
-        <div x-show="openTrades.length > 0" class="overflow-x-auto scroll-thin">
-            <table class="tbl text-xs">
-                <thead>
-                    <tr>
-                        <th>Instrument</th>
-                        <th>Side</th>
-                        <th class="text-right">Qty</th>
-                        <th class="text-right">Entry</th>
-                        <th class="text-right">LTP</th>
-                        <th class="text-right">Stop loss</th>
-                        <th class="text-right">Target</th>
-                        <th class="text-right">Unrealized P&amp;L</th>
-                        <th class="text-right">Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <template x-for="tr in openTrades" :key="tr.id">
-                        <tr>
-                            <td>
-                                <p class="font-semibold" x-text="tr.instrument_name"></p>
-                                <p class="text-[10px] t-muted" x-text="tr.entry_at"></p>
-                            </td>
-                            <td>
-                                <span :class="tr.direction === 'buy' ? 'chip-up' : 'chip-down'" class="uppercase" x-text="tr.direction"></span>
-                            </td>
-                            <td class="num text-right" x-text="tr.quantity + ' (' + tr.lots + 'L)'"></td>
-                            <td class="num text-right" x-text="'₹' + fmt(tr.entry_price, 2)"></td>
-                            <td class="num text-right font-semibold" x-text="'₹' + fmt(tr.ltp, 2)"></td>
-                            <td class="num text-right" :class="tr.stop_loss ? 't-down font-medium' : 't-muted'" x-text="tr.stop_loss ? '₹' + fmt(tr.stop_loss, 2) : '—'"></td>
-                            <td class="num text-right" :class="tr.target ? 't-up font-medium' : 't-muted'" x-text="tr.target ? '₹' + fmt(tr.target, 2) : '—'"></td>
-                            <td class="num text-right font-bold">
-                                <span :class="tone(tr.unrealized_pnl)" x-text="inrSigned(tr.unrealized_pnl)"></span>
-                                <span class="block text-[10px] font-normal" :class="tone(tr.unrealized_pct)" x-text="tr.unrealized_pct !== null ? ((tr.unrealized_pct >= 0 ? '+' : '') + fmt(tr.unrealized_pct, 2) + '%') : ''"></span>
-                            </td>
-                            <td class="text-right whitespace-nowrap">
-                                <div class="inline-flex items-center gap-1.5">
-                                    <button @click="openEdit(tr)" class="btn-ghost btn-sm py-1 px-2 text-[11px]">SL / TP</button>
-                                    <button @click="exitTrade(tr)" class="btn-danger btn-sm py-1 px-2.5 text-[11px]">Exit</button>
-                                    <template x-if="!tr.journal_trade_id">
-                                        <button @click="addToJournal(tr)" class="btn-primary btn-sm py-1 px-2 text-[11px]" title="Add to Trade Journal">
-                                            <x-icon name="book" class="h-3 w-3"/> Journal
-                                        </button>
-                                    </template>
-                                    <template x-if="tr.journal_trade_id">
-                                        <a :href="cfg.urls.journalIndex" class="chip-up py-1 px-2 text-[11px]">Journaled ✓</a>
-                                    </template>
-                                </div>
-                            </td>
-                        </tr>
-                    </template>
-                </tbody>
-            </table>
+                <p class="text-center text-[11px] t-muted">
+                    SL &amp; target auto-trigger on live price ticks while this page is open or refreshed.
+                </p>
+            </form>
         </div>
     </div>
 

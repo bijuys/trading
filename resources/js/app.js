@@ -1029,6 +1029,7 @@ Alpine.data('paperTrading', (cfg) => ({
     closedTrades: [],
     toasts: [],
     submitting: false,
+    orderOpen: false,
     orderError: null,
     order: {
         segment: 'futures',
@@ -1116,6 +1117,13 @@ Alpine.data('paperTrading', (cfg) => ({
         }
     },
 
+    openOrder(seg = null) {
+        if (seg) this.setSegment(seg);
+        else if (this.order.segment === 'futures' && !this.order.symbol) this.setSegment('futures');
+        this.orderError = null;
+        this.orderOpen = true;
+    },
+
     selectOption(row, type, dir) {
         this.order.segment = 'options';
         this.order.direction = dir;
@@ -1127,6 +1135,7 @@ Alpine.data('paperTrading', (cfg) => ({
         this.order.instrument_name = `NIFTY ${this.opt?.expiry ? this.opt.expiry + ' ' : ''}${Math.round(row.strike)} ${type}`;
         this.order.entry_price = '';
         this.orderError = null;
+        this.orderOpen = true;
     },
 
     syncOptionFromInputs() {
@@ -1217,6 +1226,7 @@ Alpine.data('paperTrading', (cfg) => ({
             this.order.stop_loss = '';
             this.order.target = '';
             this.order.notes = '';
+            this.orderOpen = false;
             await this.loadState();
         } catch (e) {
             const firstErr = e.data?.errors ? Object.values(e.data.errors).flat()[0] : null;
