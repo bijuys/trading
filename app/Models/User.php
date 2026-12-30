@@ -57,6 +57,16 @@ class User extends Authenticatable
         return $this->hasMany(Strategy::class);
     }
 
+    public function paperAccount(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(PaperAccount::class);
+    }
+
+    public function paperTrades(): HasMany
+    {
+        return $this->hasMany(PaperTrade::class);
+    }
+
     public function isApproved(): bool
     {
         return $this->status === self::STATUS_APPROVED;

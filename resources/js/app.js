@@ -1013,5 +1013,279 @@ Alpine.data('heatmap', () => ({
     },
 }));
 
+// ---------------------------------------------------------------- paper trading simulator
+Alpine.data('paperTrading', (cfg) => ({
+    cfg,
+    lotSize: cfg.lotSize || 75,
+    chainTab: 'chain',
+    account: {
+        starting_capital: 1000000, cash_balance: 1000000, used_margin: 0,
+        realized_pnl: 0, unrealized_pnl: 0, total_pnl: 0, total_charges: 0,
+        equity: 1000000, return_pct: 0, win_rate: null, closed_count: 0, open_count: 0,
+    },
+    market: { source: 'unavailable', delayed: true, spot: 0, fut_price: 0, fut_symbol: '' },
+    opt: null,
+    openTrades: [],
+    closedTrades: [],
+    toasts: [],
+    submitting: false,
+    orderError: null,
+    order: {
+        segment: 'futures',
+        direction: 'buy',
+        lots: 1,
+        symbol: '',
+        instrument_name: '',
+        expiry: '',
+        strike: '',
+        option_type: 'CE',
+        entry_price: '',
+        stop_loss: '',
+        target: '',
+        notes: '',
+    },
+    editTrade: null,
+    editForm: { stop_loss: '', target: '' },
+    editError: null,
+    resetOpen: false,
+    resetForm: { capital: 1000000, clear_history: false },
+    ...window.tw,
+
+    init() {
+        every(Math.max(4, cfg.refresh || 10) * 1000, () => this.loadState());
+    },
+
+    toast(msg, type = 'ok') {
+        const id = Date.now() + Math.random();
+        this.toasts.push({ id, msg, type });
+        setTimeout(() => { this.toasts = this.toasts.filter((t) => t.id !== id); }, 4500);
+    },
+
+    inr(v) {
+        if (v === null || v === undefined || Number.isNaN(+v)) return '—';
+        return '₹' + nf(Math.abs(+v) >= 1000 ? 0 : 2).format(+v);
+    },
+    inrSigned(v) {
+        if (v === null || v === undefined || Number.isNaN(+v)) return '—';
+        const n = +v;
+        return (n > 0 ? '+' : (n < 0 ? '−' : '')) + '₹' + nf(2).format(Math.abs(n));
+    },
+
+    async loadState() {
+        try {
+            const d = await api(cfg.urls.state);
+            if (!d) return;
+            this.account = d.account || this.account;
+            this.lotSize = d.account?.lot_size || this.lotSize;
+            this.market = d.market || this.market;
+            this.opt = d.options?.strikes?.length ? d.options : null;
+            this.openTrades = d.open_trades || [];
+            this.closedTrades = d.closed_trades || [];
+
+            window.dispatchEvent(new CustomEvent('tw-options', { detail: this.opt }));
+
+            // Pre-fill strike if switching to options and none chosen
+            if (!this.order.strike && this.opt?.atm) {
+                this.order.strike = this.opt.atm;
+            }
+            if (this.order.segment === 'futures') {
+                this.order.symbol = this.market.fut_symbol || '';
+                this.order.instrument_name = 'NIFTY FUTURES';
+            }
+
+            for (const trig of d.triggered || []) {
+                const label = trig.reason === 'target' ? 'Target hit' : 'Stop loss hit';
+                this.toast(`${label}: ${trig.symbol} closed @ ₹${fmt(trig.exit_price, 2)} (${this.inrSigned(trig.net_pnl)})`, trig.reason === 'target' ? 'ok' : 'warn');
+            }
+        } catch (e) {
+            /* keep last rendered state */
+        }
+    },
+
+    setSegment(seg) {
+        this.order.segment = seg;
+        this.orderError = null;
+        if (seg === 'futures') {
+            this.order.symbol = this.market.fut_symbol || '';
+            this.order.instrument_name = 'NIFTY FUTURES';
+            this.order.expiry = '';
+        } else {
+            if (!this.order.strike && this.opt?.atm) this.order.strike = this.opt.atm;
+            this.syncOptionFromInputs();
+        }
+    },
+
+    selectOption(row, type, dir) {
+        this.order.segment = 'options';
+        this.order.direction = dir;
+        this.order.strike = row.strike;
+        this.order.option_type = type;
+        this.order.expiry = this.opt?.expiry || '';
+        const p = type === 'CE' ? 'ce_' : 'pe_';
+        this.order.symbol = row[p + 'symbol'] || `NSE:NIFTY_${Math.round(row.strike)}${type}`;
+        this.order.instrument_name = `NIFTY ${this.opt?.expiry ? this.opt.expiry + ' ' : ''}${Math.round(row.strike)} ${type}`;
+        this.order.entry_price = '';
+        this.orderError = null;
+    },
+
+    syncOptionFromInputs() {
+        const s = +this.order.strike;
+        const type = (this.order.option_type || 'CE').toUpperCase();
+        if (!s) return;
+        const row = (this.opt?.strikes || []).find((r) => +r.strike === s);
+        const p = type === 'CE' ? 'ce_' : 'pe_';
+        this.order.symbol = row?.[p + 'symbol'] || `NSE:NIFTY_${Math.round(s)}${type}`;
+        this.order.expiry = this.opt?.expiry || '';
+        this.order.instrument_name = `NIFTY ${this.opt?.expiry ? this.opt.expiry + ' ' : ''}${Math.round(s)} ${type}`;
+    },
+
+    get qty() {
+        return Math.max(1, +this.order.lots || 1) * this.lotSize;
+    },
+
+    get liveOrderPrice() {
+        if (this.order.segment === 'futures') return +(this.market.fut_price || 0);
+        const s = +this.order.strike;
+        const type = (this.order.option_type || 'CE').toUpperCase();
+        const row = (this.opt?.strikes || []).find((r) => +r.strike === s);
+        return +(row?.[type === 'CE' ? 'ce_ltp' : 'pe_ltp'] || 0);
+    },
+
+    get effectivePrice() {
+        return this.liveOrderPrice > 0 ? this.liveOrderPrice : (+this.order.entry_price || 0);
+    },
+
+    get selectedLabel() {
+        if (this.order.segment === 'futures') return this.market.fut_symbol || 'NIFTY FUTURES';
+        const s = this.order.strike ? Math.round(+this.order.strike) : '—';
+        return `NIFTY ${s} ${this.order.option_type || 'CE'}`;
+    },
+
+    get selectedShort() {
+        if (this.order.segment === 'futures') return 'NIFTY FUT';
+        return `${this.order.strike ? Math.round(+this.order.strike) : ''} ${this.order.option_type || 'CE'}`;
+    },
+
+    get estimatedMargin() {
+        const px = this.effectivePrice;
+        if (px <= 0) return 0;
+        const spot = +(this.market.spot || px);
+        if (this.order.segment === 'options') {
+            return this.order.direction === 'buy' ? this.qty * px : this.qty * spot * 0.18;
+        }
+        return this.qty * px * 0.12;
+    },
+
+    get rrPreview() {
+        const px = this.effectivePrice;
+        if (px <= 0) return null;
+        const sl = +this.order.stop_loss || 0;
+        const tp = +this.order.target || 0;
+        if (!sl && !tp) return null;
+        const riskPts = sl > 0 ? Math.abs(px - sl) : 0;
+        const rewardPts = tp > 0 ? Math.abs(tp - px) : 0;
+        return {
+            risk: riskPts > 0 ? riskPts * this.qty : null,
+            reward: rewardPts > 0 ? rewardPts * this.qty : null,
+            ratio: (riskPts > 0 && rewardPts > 0) ? (rewardPts / riskPts).toFixed(2) : null,
+        };
+    },
+
+    oiMax() {
+        return Math.max(1, ...(this.opt?.strikes || []).flatMap((r) => [Math.abs(r.ce_oi || 0), Math.abs(r.pe_oi || 0)]));
+    },
+    oichMax() {
+        return Math.max(1, ...(this.opt?.strikes || []).flatMap((r) => [Math.abs(r.ce_oich || 0), Math.abs(r.pe_oich || 0)]));
+    },
+    oiPct(v) { return Math.min(100, Math.round(Math.abs(v || 0) / this.oiMax() * 100)); },
+    oichPct(v) { return Math.min(100, Math.round(Math.abs(v || 0) / this.oichMax() * 100)); },
+
+    async submitOrder() {
+        if (this.submitting) return;
+        this.orderError = null;
+        this.submitting = true;
+        try {
+            const payload = {
+                ...this.order,
+                stop_loss: this.order.stop_loss === '' ? null : +this.order.stop_loss,
+                target: this.order.target === '' ? null : +this.order.target,
+                entry_price: this.liveOrderPrice > 0 ? null : (+this.order.entry_price || null),
+            };
+            const r = await api(cfg.urls.order, { method: 'POST', body: JSON.stringify(payload) });
+            this.toast(r.message || 'Paper order placed.');
+            this.order.stop_loss = '';
+            this.order.target = '';
+            this.order.notes = '';
+            await this.loadState();
+        } catch (e) {
+            const firstErr = e.data?.errors ? Object.values(e.data.errors).flat()[0] : null;
+            this.orderError = firstErr || e.message;
+        } finally {
+            this.submitting = false;
+        }
+    },
+
+    openEdit(tr) {
+        this.editTrade = tr;
+        this.editForm = { stop_loss: tr.stop_loss ?? '', target: tr.target ?? '' };
+        this.editError = null;
+    },
+
+    async saveEdit() {
+        if (!this.editTrade) return;
+        this.editError = null;
+        try {
+            const url = cfg.urls.update.replace('__ID__', this.editTrade.id);
+            const r = await api(url, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    stop_loss: this.editForm.stop_loss === '' ? null : +this.editForm.stop_loss,
+                    target: this.editForm.target === '' ? null : +this.editForm.target,
+                }),
+            });
+            this.toast(r.message || 'Updated SL / Target.');
+            this.editTrade = null;
+            await this.loadState();
+        } catch (e) {
+            const firstErr = e.data?.errors ? Object.values(e.data.errors).flat()[0] : null;
+            this.editError = firstErr || e.message;
+        }
+    },
+
+    async exitTrade(tr) {
+        if (!confirm(`Exit ${tr.instrument_name} at live price (₹${fmt(tr.ltp, 2)})?`)) return;
+        try {
+            const url = cfg.urls.close.replace('__ID__', tr.id);
+            const r = await api(url, { method: 'POST', body: JSON.stringify({}) });
+            this.toast(r.message || 'Trade exited.');
+            await this.loadState();
+        } catch (e) {
+            this.toast(e.message, 'error');
+        }
+    },
+
+    async addToJournal(tr) {
+        try {
+            const url = cfg.urls.journal.replace('__ID__', tr.id);
+            const r = await api(url, { method: 'POST', body: JSON.stringify({}) });
+            tr.journal_trade_id = r.journal_trade_id;
+            this.toast(r.message || 'Added to Trade Journal!');
+        } catch (e) {
+            this.toast(e.message, 'error');
+        }
+    },
+
+    async submitReset() {
+        try {
+            const r = await api(cfg.urls.reset, { method: 'POST', body: JSON.stringify(this.resetForm) });
+            this.toast(r.message || 'Paper account reset.');
+            this.resetOpen = false;
+            await this.loadState();
+        } catch (e) {
+            this.toast(e.message, 'error');
+        }
+    },
+}));
+
 window.Alpine = Alpine;
 Alpine.start();

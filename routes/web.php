@@ -10,6 +10,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Api\FeedController;
 use App\Http\Controllers\BrokerController;
 use App\Http\Controllers\JournalController;
+use App\Http\Controllers\PaperTradingController;
 use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\Route;
 
@@ -37,6 +38,17 @@ Route::middleware(['auth', 'approved'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/terminal', [DashboardController::class, 'terminal'])->name('terminal');
     Route::get('/tools', [DashboardController::class, 'tools'])->name('tools');
+
+    // Paper trading simulator (Nifty Futures & Options)
+    Route::prefix('paper')->name('paper.')->group(function () {
+        Route::get('/', [PaperTradingController::class, 'index'])->name('index');
+        Route::get('/state', [PaperTradingController::class, 'state'])->middleware('throttle:market')->name('state');
+        Route::post('/orders', [PaperTradingController::class, 'store'])->middleware('throttle:30,1')->name('orders.store');
+        Route::patch('/trades/{trade}', [PaperTradingController::class, 'update'])->name('trades.update');
+        Route::post('/trades/{trade}/close', [PaperTradingController::class, 'close'])->name('trades.close');
+        Route::post('/trades/{trade}/journal', [PaperTradingController::class, 'journal'])->name('trades.journal');
+        Route::post('/reset', [PaperTradingController::class, 'reset'])->middleware('throttle:10,1')->name('reset');
+    });
 
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
