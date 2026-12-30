@@ -14,6 +14,7 @@
         'lotSize' => $lotSize,
         'urls' => [
             'state' => route('paper.state'),
+            'tick' => route('paper.tick'),
             'order' => route('paper.orders.store'),
             'update' => route('paper.trades.update', '__ID__'),
             'close' => route('paper.trades.close', '__ID__'),
@@ -78,8 +79,8 @@
             <div>
                 <p class="text-[11px] font-semibold uppercase tracking-wider t-muted">Live feed</p>
                 <p class="mt-0.5 flex items-center gap-1.5 text-xs font-semibold">
-                    <span class="h-2 w-2 rounded-full" :class="market.source === 'fyers' ? 'bg-emerald-500 animate-pulse' : (market.spot > 0 ? 'bg-amber-500' : 'bg-slate-400')"></span>
-                    <span x-text="market.source === 'fyers' ? 'Fyers Live' : (market.spot > 0 ? 'Delayed / Free' : 'Offline')"></span>
+                    <span class="h-2 w-2 rounded-full" :class="tickLive ? 'bg-emerald-500 animate-pulse' : (market.source === 'fyers' ? 'bg-emerald-500' : (market.spot > 0 ? 'bg-amber-500' : 'bg-slate-400'))"></span>
+                    <span x-text="tickLive ? '1s Live Feed' : (market.source === 'fyers' ? 'Fyers Live' : (market.spot > 0 ? 'Delayed / Free' : 'Offline'))"></span>
                 </p>
             </div>
             <div class="flex items-center gap-1.5">
@@ -169,12 +170,13 @@
 
             {{-- Live Nifty Chart --}}
             <div class="card overflow-hidden" x-data="liveChart(@js($chartCfg))">
-                <div class="card-h flex-wrap">
+                <div class="card-h flex-wrap gap-y-2">
                     <div class="flex items-center gap-3">
                         <span class="card-t">Nifty 50 live chart</span>
                         <span class="num text-xs font-semibold t-muted" x-show="meta?.summary?.last" x-text="fmt(meta?.summary?.last)"></span>
                     </div>
                     <div class="flex flex-wrap items-center gap-1.5">
+                        {{-- Timeframe --}}
                         @foreach ([1 => '1m', 3 => '3m', 5 => '5m', 15 => '15m', 60 => '1h'] as $v => $lbl)
                             <button @click="setTf({{ $v }})"
                                     class="rounded-lg px-2 py-1 text-[11px] font-semibold transition"
@@ -182,17 +184,55 @@
                                 {{ $lbl }}
                             </button>
                         @endforeach
-                        <span class="mx-1 h-4 w-px bg-slate-200 dark:bg-white/10"></span>
-                        @foreach (['ema' => 'EMA', 'vwap' => 'VWAP', 'levels' => 'S/R', 'oi' => 'OI'] as $k => $lbl)
+                        <span class="mx-0.5 h-4 w-px bg-slate-200 dark:bg-white/10"></span>
+                        {{-- Chart type --}}
+                        @foreach (['candles' => 'Candles', 'bars' => 'Bars', 'line' => 'Line', 'area' => 'Area'] as $k => $lbl)
+                            <button @click="setChartType('{{ $k }}')"
+                                    class="rounded-lg px-2 py-1 text-[11px] font-medium transition"
+                                    :class="chartType === '{{ $k }}' ? 'bg-slate-800 text-white dark:bg-white dark:text-slate-900' : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/5'">
+                                {{ $lbl }}
+                            </button>
+                        @endforeach
+                        <span class="mx-0.5 h-4 w-px bg-slate-200 dark:bg-white/10"></span>
+                        {{-- Indicators & overlays --}}
+                        @foreach (['ema' => 'EMA', 'vwap' => 'VWAP', 'levels' => 'S/R', 'trend' => 'Trend', 'oi' => 'OI'] as $k => $lbl)
                             <button @click="show.{{ $k }} = !show.{{ $k }}"
                                     class="rounded-lg px-2 py-1 text-[11px] font-medium transition"
                                     :class="show.{{ $k }} ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'">
                                 {{ $lbl }}
                             </button>
                         @endforeach
+                        <span class="mx-0.5 h-4 w-px bg-slate-200 dark:bg-white/10"></span>
+                        {{-- Drawing tools --}}
+                        <button @click="setDrawTool('trendline')"
+                                class="rounded-lg px-2 py-1 text-[11px] font-medium transition"
+                                :class="drawTool === 'trendline' ? 'bg-amber-500 text-white' : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/5'"
+                                title="Click 2 points on chart to draw a trendline">
+                            ╱ Trendline
+                        </button>
+                        <button @click="setDrawTool('hline')"
+                                class="rounded-lg px-2 py-1 text-[11px] font-medium transition"
+                                :class="drawTool === 'hline' ? 'bg-amber-500 text-white' : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/5'"
+                                title="Click a price level to draw a horizontal line">
+                            ― H-Line
+                        </button>
+                        <button x-show="userLinesCount > 0" x-cloak @click="clearDrawings()"
+                                class="rounded-lg px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
+                                title="Clear drawn lines">
+                            Clear (<span x-text="userLinesCount"></span>)
+                        </button>
+                        <button @click="fitChart()"
+                                class="rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/5"
+                                title="Fit chart to view">
+                            Fit
+                        </button>
                     </div>
                 </div>
-                <div class="relative h-[360px] w-full">
+                <div x-show="drawTool" x-cloak class="flex items-center justify-between border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-[11px] font-medium text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                    <span x-text="drawTool === 'hline' ? 'Click any price on the chart to drop a horizontal line.' : (drawPending ? 'Click the second point on the chart to finish the trendline.' : 'Click the first point on the chart to start the trendline.')"></span>
+                    <button @click="drawTool = null; drawPending = null" class="font-semibold hover:underline">Cancel</button>
+                </div>
+                <div class="relative h-[400px] w-full" :class="drawTool ? 'cursor-crosshair' : ''">
                     <div x-ref="chart" class="h-full w-full"></div>
                     <div x-show="loading" class="absolute inset-0 flex items-center justify-center bg-white/70 dark:bg-ink-800/70">
                         <span class="text-xs font-medium t-muted">Loading chart…</span>

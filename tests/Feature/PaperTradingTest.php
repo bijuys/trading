@@ -205,6 +205,66 @@ class PaperTradingTest extends TestCase
         $this->actingAs($userB)->patchJson(route('paper.trades.update', $tradeA), ['stop_loss' => 24000])->assertStatus(403);
     }
 
+    public function test_tick_endpoint_falls_back_cleanly_when_live_feed_offline(): void
+    {
+        $user = $this->approvedUser();
+        \Illuminate\Support\Facades\Cache::forget('tw.live.hb');
+
+        $this->actingAs($user)
+            ->getJson(route('paper.tick'))
+            ->assertOk()
+            ->assertJsonPath('live', false);
+
+        $this->actingAs($user)
+            ->getJson(route('api.market.tick'))
+            ->assertOk()
+            ->assertJsonPath('live', false);
+    }
+
+    public function test_tick_endpoint_streams_cached_quotes_and_triggers_sl(): void
+    {
+        $user = $this->approvedUser();
+        $account = PaperAccount::forUser($user);
+        $futSym = \App\Services\Market\FyersClient::currentNiftyFuture();
+        $niftySym = \App\Services\TwConfig::get('symbols.nifty');
+
+        $trade = PaperTrade::create([
+            'user_id' => $user->id,
+            'paper_account_id' => $account->id,
+            'symbol' => $futSym,
+            'instrument_name' => 'NIFTY FUTURES',
+            'segment' => 'futures',
+            'direction' => 'buy',
+            'lots' => 1,
+            'quantity' => 75,
+            'lot_size' => 75,
+            'entry_price' => 24100,
+            'stop_loss' => 24050,
+            'margin_used' => 216900,
+            'charges' => 50,
+            'status' => 'open',
+            'entry_at' => now(),
+        ]);
+
+        \Illuminate\Support\Facades\Cache::put('tw.live.hb', ['t' => time(), 'symbols' => 2], now()->addMinutes(5));
+        \Illuminate\Support\Facades\Cache::put('tw.live.q', [
+            $niftySym => ['lp' => 24000, 't' => time()],
+            $futSym => ['lp' => 24040, 't' => time()],
+            'NSE:NIFTY26DEC24000CE' => ['lp' => 155.5, 't' => time()],
+        ], now()->addMinutes(5));
+
+        $res = $this->actingAs($user)
+            ->getJson(route('paper.tick'))
+            ->assertOk()
+            ->assertJsonPath('live', true)
+            ->assertJsonPath('spot', 24000)
+            ->assertJsonPath('fut_price', 24040)
+            ->assertJsonPath('triggered.0.reason', 'stop_loss');
+
+        $this->assertEquals(155.5, $res->json('quotes')['NSE:NIFTY26DEC24000CE']);
+        $this->assertEquals('closed', $trade->fresh()->status);
+    }
+
     public function test_account_reset_restores_starting_capital(): void
     {
         $this->mockLiveMarket();

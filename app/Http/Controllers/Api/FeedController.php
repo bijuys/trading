@@ -29,7 +29,7 @@ class FeedController extends Controller
             return response()->json(['ok' => false, 'error' => 'Fyers is not connected on the site. Connect it in Admin → Settings → Fyers.'], 409);
         }
 
-        return response()->json(['ok' => true, 'access_token' => trim($fyers->appId()).':'.trim($fyers->token()), 'push_every' => 2] + LiveFeed::subscription())
+        return response()->json(['ok' => true, 'access_token' => trim($fyers->appId()).':'.trim($fyers->token()), 'push_every' => 1] + LiveFeed::subscription())
             ->header('Cache-Control', 'no-store');
     }
 

@@ -43,6 +43,7 @@ Route::middleware(['auth', 'approved'])->group(function () {
     Route::prefix('paper')->name('paper.')->group(function () {
         Route::get('/', [PaperTradingController::class, 'index'])->name('index');
         Route::get('/state', [PaperTradingController::class, 'state'])->middleware('throttle:market')->name('state');
+        Route::get('/tick', [PaperTradingController::class, 'tick'])->middleware('throttle:tick')->name('tick');
         Route::post('/orders', [PaperTradingController::class, 'store'])->middleware('throttle:30,1')->name('orders.store');
         Route::patch('/trades/{trade}', [PaperTradingController::class, 'update'])->name('trades.update');
         Route::post('/trades/{trade}/close', [PaperTradingController::class, 'close'])->name('trades.close');
@@ -58,6 +59,7 @@ Route::middleware(['auth', 'approved'])->group(function () {
 
     Route::prefix('api/market')->name('api.market.')->middleware('throttle:market')->group(function () {
         Route::get('/snapshot', [MarketController::class, 'snapshot'])->name('snapshot');
+        Route::get('/tick', [MarketController::class, 'tick'])->withoutMiddleware('throttle:market')->middleware('throttle:tick')->name('tick');
         Route::get('/technicals', [MarketController::class, 'technicals'])->name('technicals');
         Route::get('/options', [MarketController::class, 'options'])->name('options');
         Route::get('/minis', [MarketController::class, 'minis'])->name('minis');

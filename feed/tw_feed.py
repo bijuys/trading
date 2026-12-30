@@ -250,7 +250,7 @@ def main():
     log(f"{VERSION} → {SITE}: {len(cfg['symbols'])} symbols, order flow on {fut['sym']}")
     connect(cfg)
 
-    every = max(1, int(cfg.get("push_every", 2)))
+    every = max(0.5, float(cfg.get("push_every", 1)))
     last_cfg = time.time()
     while True:
         time.sleep(every)

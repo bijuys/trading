@@ -37,5 +37,6 @@ class AppServiceProvider extends ServiceProvider
             Limit::perDay(200)->by('chatday:'.$r->user()?->id),
         ]);
         RateLimiter::for('market', fn (Request $r) => Limit::perMinute(120)->by('m:'.($r->user()?->id ?? $r->ip())));
+        RateLimiter::for('tick', fn (Request $r) => Limit::perMinute(120)->by('t:'.($r->user()?->id ?? $r->ip())));
     }
 }

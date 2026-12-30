@@ -20,6 +20,33 @@ class MarketController extends Controller
         return $this->safe(fn () => $this->market->snapshot());
     }
 
+    /** Ultra-light 1-second tick payload read strictly from LiveFeed cache (zero external API calls). */
+    public function tick()
+    {
+        $live = \App\Services\Market\LiveFeed::isLive();
+        $ms = MarketDataService::marketStatus();
+        if (! $live) {
+            return response()->json([
+                'live' => false,
+                'market_open' => $ms['state'] === 'open',
+                'ts' => time(),
+            ]);
+        }
+
+        $niftySym = \App\Services\TwConfig::get('symbols.nifty');
+        $futSym = \App\Services\Market\FyersClient::currentNiftyFuture();
+        $q = \App\Services\Market\LiveFeed::quotes([$niftySym, $futSym]);
+
+        return response()->json([
+            'live' => true,
+            'market_open' => $ms['state'] === 'open',
+            'ts' => time(),
+            'spot' => isset($q[$niftySym]['lp']) ? (float) $q[$niftySym]['lp'] : null,
+            'fut_price' => isset($q[$futSym]['lp']) ? (float) $q[$futSym]['lp'] : null,
+            'fut_symbol' => $futSym,
+        ]);
+    }
+
     public function technicals(Request $request)
     {
         return $this->safe(fn () => $this->market->technicals((int) $request->query('tf', 5)));

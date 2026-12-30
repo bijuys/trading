@@ -29,6 +29,11 @@ class PaperTradingController extends Controller
         return response()->json($this->paper->statePayload($request->user()));
     }
 
+    public function tick(Request $request)
+    {
+        return response()->json($this->paper->tickPayload($request->user()));
+    }
+
     public function store(Request $request)
     {
         $data = $request->validate([

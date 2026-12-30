@@ -9,6 +9,7 @@ use App\Models\PaperTrade;
 use App\Models\User;
 use App\Services\Brokers\ChargesEstimator;
 use App\Services\Market\FyersClient;
+use App\Services\Market\LiveFeed;
 use App\Services\Market\MarketDataService;
 use App\Services\TwConfig;
 use Carbon\Carbon;
@@ -500,6 +501,94 @@ class PaperTradingService
             'options' => $live['options'],
             'open_trades' => $openTrades,
             'closed_trades' => $closedTrades,
+            'triggered' => $triggered,
+            'live_feed' => LiveFeed::isLive(),
+        ];
+    }
+
+    /**
+     * Ultra-light 1-second tick payload backed strictly by LiveFeed WebSocket cache.
+     * Zero external REST API calls. Evaluates SL/Target hits immediately on live ticks.
+     */
+    public function tickPayload(User $user): array
+    {
+        $ms = MarketDataService::marketStatus();
+        $isOpen = $ms['state'] === 'open';
+        $isLive = LiveFeed::isLive();
+
+        if (! $isLive) {
+            return [
+                'live' => false,
+                'market_open' => $isOpen,
+                'ts' => time(),
+            ];
+        }
+
+        $niftySym = TwConfig::get('symbols.nifty');
+        $futSym = FyersClient::currentNiftyFuture();
+        $raw = \Illuminate\Support\Facades\Cache::get('tw.live.q', []);
+        $minTs = time() - 120;
+
+        $prices = [];
+        foreach ($raw as $sym => $q) {
+            if (isset($q['lp'], $q['t']) && $q['t'] >= $minTs && (float) $q['lp'] > 0) {
+                $prices[$sym] = (float) $q['lp'];
+            }
+        }
+
+        $spot = $prices[$niftySym] ?? 0.0;
+        $futPrice = $prices[$futSym] ?? 0.0;
+
+        $live = [
+            'spot' => $spot,
+            'fut_price' => $futPrice,
+            'fut_symbol' => $futSym,
+            'prices' => $prices,
+            'option_index' => [],
+        ];
+
+        $account = PaperAccount::forUser($user);
+        $triggered = $this->evaluateOpenPositions($account, $live);
+        if ($triggered) {
+            $account->refresh();
+        }
+
+        $openModels = $account->openTrades()->orderByDesc('entry_at')->get();
+        $openTrades = [];
+        $usedMargin = 0.0;
+        $unrealizedPnl = 0.0;
+        foreach ($openModels as $t) {
+            $ltp = $this->resolvePriceForTrade($t, $live);
+            $arr = $t->toApiArray($ltp);
+            $openTrades[] = $arr;
+            $usedMargin += (float) $t->margin_used;
+            $unrealizedPnl += (float) ($arr['unrealized_pnl'] ?? 0);
+        }
+
+        $equity = round($account->cash_balance + $usedMargin + $unrealizedPnl, 2);
+
+        return [
+            'live' => true,
+            'market_open' => $isOpen,
+            'ts' => time(),
+            'updated_at' => now('Asia/Kolkata')->format('H:i:s'),
+            'spot' => $spot > 0 ? $spot : null,
+            'fut_price' => $futPrice > 0 ? $futPrice : null,
+            'fut_symbol' => $futSym,
+            'quotes' => $prices,
+            'open_trades' => $openTrades,
+            'account' => [
+                'cash_balance' => $account->cash_balance,
+                'used_margin' => round($usedMargin, 2),
+                'realized_pnl' => $account->realized_pnl,
+                'unrealized_pnl' => round($unrealizedPnl, 2),
+                'total_pnl' => round($account->realized_pnl + $unrealizedPnl, 2),
+                'equity' => $equity,
+                'return_pct' => $account->starting_capital > 0
+                    ? round(($equity - $account->starting_capital) / $account->starting_capital * 100, 2)
+                    : 0,
+                'open_count' => count($openTrades),
+            ],
             'triggered' => $triggered,
         ];
     }
