@@ -497,28 +497,137 @@ class DominanceHeat {
     }
 }
 
+// ---------------------------------------------------------------- diagonal ray overlay (chart primitive)
+// Draws user-placed diagonal rays starting at (from.time, from.value), passing through (to.time, to.value),
+// and extending to the edge of the chart pane without altering the time scale.
+class RayOverlay {
+    constructor() { this.rays = []; this.chart = null; this.series = null; this.requestUpdate = null; }
+    attached({ chart, series, requestUpdate }) { this.chart = chart; this.series = series; this.requestUpdate = requestUpdate; }
+    detached() { this.chart = null; this.series = null; }
+    updateAllViews() {}
+    setData(rays) { this.rays = Array.isArray(rays) ? rays : []; this.requestUpdate?.(); }
+    setSeries(series) { this.series = series; this.requestUpdate?.(); }
+    paneViews() {
+        const self = this;
+        return [{
+            zOrder: () => 'top',
+            renderer: () => ({
+                draw(target) {
+                    if (!self.chart || !self.series || !self.rays.length) return;
+                    const ts = self.chart.timeScale();
+                    target.useBitmapCoordinateSpace(({ context: ctx, horizontalPixelRatio: hr, verticalPixelRatio: vr, bitmapSize }) => {
+                        const W = bitmapSize.width;
+                        const H = bitmapSize.height;
+                        ctx.save();
+                        ctx.strokeStyle = '#f59e0b';
+                        ctx.fillStyle = '#f59e0b';
+                        ctx.lineWidth = Math.max(1.5, 2 * hr);
+                        ctx.lineCap = 'round';
+                        for (const r of self.rays) {
+                            if (!r?.from || !r?.to) continue;
+                            const x1c = ts.timeToCoordinate(r.from.time);
+                            const y1c = self.series.priceToCoordinate(r.from.value);
+                            const x2c = ts.timeToCoordinate(r.to.time);
+                            const y2c = self.series.priceToCoordinate(r.to.value);
+                            if (x1c === null || y1c === null || x2c === null || y2c === null) continue;
+                            const x1 = x1c * hr, y1 = y1c * vr, x2 = x2c * hr, y2 = y2c * vr;
+                            const dx = x2 - x1, dy = y2 - y1;
+                            if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) continue;
+                            // Extend ray far past the pane edge along direction (dx, dy)
+                            const maxDim = Math.max(W, H) * 4;
+                            const len = Math.hypot(dx, dy);
+                            const scale = maxDim / len;
+                            const ex = x1 + dx * scale;
+                            const ey = y1 + dy * scale;
+                            ctx.beginPath();
+                            ctx.moveTo(x1, y1);
+                            ctx.lineTo(ex, ey);
+                            ctx.stroke();
+                            // Anchor dots for the two defining points
+                            const rad = Math.max(2.5, 3 * hr);
+                            ctx.beginPath(); ctx.arc(x1, y1, rad, 0, Math.PI * 2); ctx.fill();
+                            ctx.beginPath(); ctx.arc(x2, y2, rad * 0.85, 0, Math.PI * 2); ctx.fill();
+                        }
+                        ctx.restore();
+                    });
+                },
+            }),
+        }];
+    }
+}
+
 // ---------------------------------------------------------------- live chart
 Alpine.data('liveChart', (cfg) => ({
     tf: 5, chartType: 'candles', drawTool: null, drawPending: null, userLinesCount: 0,
     loading: true, error: null, show: { ema: true, vwap: true, levels: true, trend: true, pivots: false, oi: true, sma200: false, flow: true },
     meta: null, flowLive: null, flowInfo: null,
+    isPrimary: cfg.isPrimary !== false,
+    activeSymbol: cfg.symbol || 'nifty',
+    fallbackSymbol: cfg.fallbackSymbol || 'nifty_fut',
+    activeLabel: cfg.label || 'Nifty 50',
+    isOptionSelected: false,
 
     init() {
-        this.chart = null; this.series = {}; this.priceLines = []; this.trendSeries = []; this.userSeries = []; this.userPriceLines = []; this.drawings = { trends: [], hlines: [] };
+        this.chart = null; this.series = {}; this.priceLines = []; this.trendSeries = []; this.userPriceLines = []; this.drawings = { rays: [], hlines: [] };
         this.oiData = null; this.lastData = null;
+        this.storageKey = cfg.storageKey || 'tw-chart';
+        this.drawingsKey = this.storageKey + '-drawings';
         try {
-            const s = JSON.parse(localStorage.getItem('tw-chart') || 'null');
-            if (s) { this.tf = s.tf ?? 5; this.chartType = s.chartType || 'candles'; Object.assign(this.show, s.show || {}); }
-            const d = JSON.parse(localStorage.getItem('tw-chart-drawings') || 'null');
-            if (d) this.drawings = { trends: Array.isArray(d.trends) ? d.trends : [], hlines: Array.isArray(d.hlines) ? d.hlines : [] };
+            const s = JSON.parse(localStorage.getItem(this.storageKey) || 'null');
+            if (s) {
+                this.tf = s.tf ?? 5;
+                this.chartType = s.chartType || 'candles';
+                Object.assign(this.show, s.show || {});
+                if (!this.isPrimary && (s.fallbackSymbol === 'banknifty' || s.fallbackSymbol === 'nifty_fut')) {
+                    this.fallbackSymbol = s.fallbackSymbol;
+                    this.activeSymbol = s.fallbackSymbol;
+                    this.activeLabel = s.fallbackSymbol === 'banknifty' ? 'Bank Nifty' : 'Nifty Futures';
+                }
+            }
+            const d = JSON.parse(localStorage.getItem(this.drawingsKey) || 'null');
+            if (d) this.drawings = { rays: Array.isArray(d.rays) ? d.rays : [], hlines: Array.isArray(d.hlines) ? d.hlines : [] };
         } catch (e) { /* ignore */ }
-        this.userLinesCount = this.drawings.trends.length + this.drawings.hlines.length;
+        this.userLinesCount = this.drawings.rays.length + this.drawings.hlines.length;
         this.build();
         this.stop = every(cfg.refresh * 1000, () => this.load(false));
         window.addEventListener('tw-theme', () => this.applyTheme());
-        window.addEventListener('tw-options', (e) => { this.oiData = e.detail; this.drawLevels(); });
+        if (this.isPrimary) {
+            window.addEventListener('tw-options', (e) => { this.oiData = e.detail; this.drawLevels(); });
+        } else if (cfg.listenOptionSelect) {
+            window.addEventListener('tw-select-chart', (e) => {
+                const detail = e.detail;
+                if (!detail?.symbol) {
+                    this.clearSelectedSymbol();
+                    return;
+                }
+                this.activeSymbol = detail.symbol;
+                this.activeLabel = detail.label || detail.symbol.replace(/^[A-Z]+:/, '');
+                this.isOptionSelected = true;
+                this.drawPending = null;
+                this.loading = true;
+                this.lastData = null;
+                this.load(true);
+            });
+        }
         window.addEventListener('tw-tick', (e) => this.applyTick(e.detail));
         this.$watch('show', () => { this.persist(); this.render(this.lastData, false); }, { deep: true });
+    },
+    setFallback(sym) {
+        if (this.isPrimary) return;
+        this.fallbackSymbol = sym;
+        this.activeSymbol = sym;
+        this.activeLabel = sym === 'banknifty' ? 'Bank Nifty' : 'Nifty Futures';
+        this.isOptionSelected = false;
+        this.drawPending = null;
+        this.loading = true;
+        this.lastData = null;
+        this.persist();
+        window.dispatchEvent(new CustomEvent('tw-chart-fallback', { detail: sym }));
+        this.load(true);
+    },
+    clearSelectedSymbol() {
+        if (this.isPrimary) return;
+        this.setFallback(this.fallbackSymbol || 'nifty_fut');
     },
     setChartType(type) {
         if (this.chartType === type) return;
@@ -527,14 +636,14 @@ Alpine.data('liveChart', (cfg) => ({
         this.renderMainSeries();
         this.drawLevels();
         this.renderUserDrawings();
-        if (this.lastData) this.drawFlow(this.lastData);
+        if (this.lastData && this.isPrimary) this.drawFlow(this.lastData);
     },
     setDrawTool(tool) {
         this.drawTool = this.drawTool === tool ? null : tool;
         this.drawPending = null;
     },
     clearDrawings() {
-        this.drawings = { trends: [], hlines: [] };
+        this.drawings = { rays: [], hlines: [] };
         this.drawPending = null;
         this.drawTool = null;
         this.saveDrawings();
@@ -544,8 +653,8 @@ Alpine.data('liveChart', (cfg) => ({
         this.chart?.timeScale()?.fitContent();
     },
     saveDrawings() {
-        this.userLinesCount = this.drawings.trends.length + this.drawings.hlines.length;
-        try { localStorage.setItem('tw-chart-drawings', JSON.stringify(this.drawings)); } catch (e) { /* ignore */ }
+        this.userLinesCount = this.drawings.rays.length + this.drawings.hlines.length;
+        try { localStorage.setItem(this.drawingsKey, JSON.stringify(this.drawings)); } catch (e) { /* ignore */ }
     },
     activeMainSeries() {
         return {
@@ -567,20 +676,14 @@ Alpine.data('liveChart', (cfg) => ({
         this.series.bars?.applyOptions({ visible: this.chartType === 'bars' });
         this.series.line?.applyOptions({ visible: this.chartType === 'line' });
         this.series.area?.applyOptions({ visible: this.chartType === 'area' });
+        this.rayOverlay?.setSeries(this.activeMainSeries());
     },
     renderUserDrawings() {
-        this.userSeries.forEach((s) => { try { this.chart.removeSeries(s); } catch (e) { /* ignore */ } });
-        this.userSeries = [];
         this.userPriceLines.forEach((l) => { try { l.series.removePriceLine(l.line); } catch (e) { /* ignore */ } });
         this.userPriceLines = [];
         if (!this.chart) return;
-        for (const t of this.drawings.trends) {
-            if (!t.from || !t.to || t.from.time === t.to.time) continue;
-            const pair = t.from.time < t.to.time ? [t.from, t.to] : [t.to, t.from];
-            const s = this.chart.addSeries(LineSeries, { color: '#f59e0b', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: true });
-            s.setData(pair);
-            this.userSeries.push(s);
-        }
+        this.rayOverlay?.setSeries(this.activeMainSeries());
+        this.rayOverlay?.setData(this.drawings.rays);
         const host = this.activeMainSeries();
         if (host) {
             for (const p of this.drawings.hlines) {
@@ -604,11 +707,11 @@ Alpine.data('liveChart', (cfg) => ({
             this.drawTool = null;
             return;
         }
-        if (this.drawTool === 'trendline' && param.time) {
+        if (this.drawTool === 'ray' && param.time) {
             if (!this.drawPending) {
                 this.drawPending = { time: param.time, value: rounded };
             } else {
-                this.drawings.trends.push({ from: this.drawPending, to: { time: param.time, value: rounded } });
+                this.drawings.rays.push({ from: this.drawPending, to: { time: param.time, value: rounded } });
                 this.drawPending = null;
                 this.drawTool = null;
                 this.saveDrawings();
@@ -617,7 +720,14 @@ Alpine.data('liveChart', (cfg) => ({
         }
     },
     applyTick(t) {
-        const px = +(t?.spot || 0);
+        let px = 0;
+        if (this.isPrimary) {
+            px = +(t?.spot || 0);
+        } else if (this.activeSymbol === 'nifty_fut') {
+            px = +(t?.fut_price || 0);
+        } else if (t?.quotes && t.quotes[this.activeSymbol]) {
+            px = +(t.quotes[this.activeSymbol] || 0);
+        }
         if (!px || !this.lastData?.candles?.length || !this.series?.candles) return;
         const candles = this.lastData.candles;
         const last = candles[candles.length - 1];
@@ -636,7 +746,13 @@ Alpine.data('liveChart', (cfg) => ({
         } catch (e) { /* ignore out-of-order tick */ }
         if (this.meta?.summary) this.meta.summary.last = px;
     },
-    persist() { try { localStorage.setItem('tw-chart', JSON.stringify({ tf: this.tf, chartType: this.chartType, show: this.show })); } catch (e) { /* ignore */ } },
+    persist() {
+        try {
+            const payload = { tf: this.tf, chartType: this.chartType, show: this.show };
+            if (!this.isPrimary) payload.fallbackSymbol = this.fallbackSymbol;
+            localStorage.setItem(this.storageKey, JSON.stringify(payload));
+        } catch (e) { /* ignore */ }
+    },
 
     colors() {
         const d = isDark();
@@ -689,18 +805,29 @@ Alpine.data('liveChart', (cfg) => ({
         this.markers = createSeriesMarkers(this.series.candles, []);
         this.heat = new DominanceHeat();
         this.series.candles.attachPrimitive(this.heat);
+        this.rayOverlay = new RayOverlay();
+        this.series.candles.attachPrimitive(this.rayOverlay);
     },
     setTf(tf) { this.tf = tf; this.persist(); this.load(true); },
 
     async load(fit) {
         if (!this.lastData) fit = true;
         try {
-            const d = await api(cfg.url + '?tf=' + this.tf);
+            const symParam = !this.isPrimary && this.activeSymbol ? '&symbol=' + encodeURIComponent(this.activeSymbol) : '';
+            const d = await api(cfg.url + '?tf=' + this.tf + symParam);
             if (!d) return;
-            if (!d.candles?.length) { this.error = d.error || 'No data'; this.loading = false; return; }
+            if (!d.candles?.length) {
+                this.error = d.error || 'No data';
+                this.lastData = null;
+                this.meta = { source: d.source, summary: null };
+                this.loading = false;
+                return;
+            }
             this.error = null; this.lastData = d; this.meta = { source: d.source, summary: d.summary };
             this.render(d, fit);
-            window.dispatchEvent(new CustomEvent('tw-tech', { detail: d }));
+            if (this.isPrimary) {
+                window.dispatchEvent(new CustomEvent('tw-tech', { detail: d }));
+            }
         } catch (e) { this.error = e.message; }
         this.loading = false;
     },
@@ -775,7 +902,7 @@ Alpine.data('liveChart', (cfg) => ({
         if (this.show.pivots && d.pivots) {
             for (const k of ['R2', 'R1', 'P', 'S1', 'S2']) add(d.pivots[k], '#94a3b8', k, LineStyle.Dotted);
         }
-        if (this.show.oi && this.oiData) {
+        if (this.show.oi && this.isPrimary && this.oiData) {
             add(this.oiData.support?.[0]?.strike, '#059669', 'PE OI', LineStyle.Dashed);
             add(this.oiData.resistance?.[0]?.strike, '#ea580c', 'CE OI', LineStyle.Dashed);
             add(this.oiData.max_pain, '#a855f7', 'Max pain', LineStyle.LargeDashed);
@@ -1314,6 +1441,17 @@ Alpine.data('paperTrading', (cfg) => ({
         this.order.entry_price = '';
         this.orderError = null;
         this.orderOpen = true;
+        this.viewOptionChart(row, type);
+    },
+
+    viewOptionChart(row, type) {
+        const p = type === 'CE' ? 'ce_' : 'pe_';
+        const symbol = row[p + 'symbol'];
+        if (!symbol) return;
+        const label = `NIFTY ${Math.round(row.strike)} ${type}`;
+        window.dispatchEvent(new CustomEvent('tw-select-chart', {
+            detail: { symbol, label, strike: row.strike, option_type: type },
+        }));
     },
 
     syncOptionFromInputs() {

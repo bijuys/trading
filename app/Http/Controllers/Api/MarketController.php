@@ -49,7 +49,10 @@ class MarketController extends Controller
 
     public function technicals(Request $request)
     {
-        return $this->safe(fn () => $this->market->technicals((int) $request->query('tf', 5)));
+        $symbol = $request->query('symbol');
+        $symbol = is_string($symbol) && trim($symbol) !== '' ? trim($symbol) : null;
+
+        return $this->safe(fn () => $this->market->technicals((int) $request->query('tf', 5), $symbol));
     }
 
     public function breadth()

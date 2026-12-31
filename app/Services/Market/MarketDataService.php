@@ -782,10 +782,17 @@ class MarketDataService
     /**
      * Candles + indicators + auto levels for the chart and technical panel.
      * $tf in minutes: 1, 3, 5, 15, 60.
+     * $symbol: optional ('nifty', 'banknifty', 'nifty_fut', or a Fyers symbol like 'NSE:NIFTY2610724000CE').
      */
-    public function technicals(int $tf = 5): array
+    public function technicals(int $tf = 5, ?string $symbol = null): array
     {
         $tf = in_array($tf, [1, 3, 5, 15, 60], true) ? $tf : 5;
+        $requested = $symbol ? trim($symbol) : 'nifty';
+        $isDefaultNifty = strtolower($requested) === 'nifty';
+
+        if (! $isDefaultNifty) {
+            return $this->technicalsForSymbol($tf, $requested);
+        }
 
         $data = Cache::remember("tw.tech.$tf", $tf === 1 ? 8 : 15, function () use ($tf) {
             $candles = [];
@@ -835,6 +842,81 @@ class MarketDataService
             } catch (Throwable) {
                 $data['flow'] = null;
             }
+        }
+
+        return $data;
+    }
+
+    /**
+     * Technicals for secondary instruments (Bank Nifty, Nifty Futures, or a specific option strike).
+     */
+    private function technicalsForSymbol(int $tf, string $requested): array
+    {
+        $lower = strtolower($requested);
+        $yahooSym = null;
+        $label = $requested;
+
+        if ($lower === 'banknifty') {
+            $fyersSym = TwConfig::get('symbols.banknifty');
+            $yahooSym = '^NSEBANK';
+            $label = 'Bank Nifty';
+        } elseif ($lower === 'nifty_fut') {
+            $fyersSym = FyersClient::currentNiftyFuture();
+            $label = 'Nifty Futures';
+        } elseif (preg_match('/^[A-Z]+:[A-Z0-9._-]+$/i', $requested)) {
+            $fyersSym = strtoupper($requested);
+            $label = preg_replace('/^[A-Z]+:/', '', $fyersSym);
+        } else {
+            return ['tf' => $tf, 'source' => 'none', 'candles' => [], 'error' => 'Invalid chart symbol.'];
+        }
+
+        $cacheKey = 'tw.tech.'.$tf.'.'.md5($fyersSym);
+        $data = Cache::remember($cacheKey, $tf === 1 ? 8 : 15, function () use ($tf, $fyersSym, $yahooSym, $label) {
+            $candles = [];
+            $source = 'free';
+            $days = match ($tf) { 1 => 2, 3 => 4, 5 => 6, 15 => 15, 60 => 45 };
+
+            if ($this->fyers->isConnected()) {
+                try {
+                    $from = now('Asia/Kolkata')->subDays($days);
+                    $candles = $this->fyers->history($fyersSym, (string) $tf, $from, now('Asia/Kolkata'));
+                    if ($candles) {
+                        $source = 'fyers';
+                    }
+                } catch (Throwable) {
+                    $candles = [];
+                }
+            }
+            if (! $candles && $yahooSym) {
+                [$range, $interval] = match ($tf) {
+                    1 => ['1d', '1m'], 3 => ['5d', '2m'], 5 => ['5d', '5m'], 15 => ['1mo', '15m'], 60 => ['3mo', '60m'],
+                };
+                $candles = $this->yahoo->candles($yahooSym, $range, $interval);
+            }
+
+            $res = $this->computeTechnicals($candles, [], $tf, $source);
+            $res['symbol'] = $fyersSym;
+            $res['label'] = $label;
+            if (! $candles && ! $this->fyers->isConnected()) {
+                $res['error'] = 'Connect the live Fyers feed to view '.$label.' chart data.';
+            }
+
+            return $res;
+        });
+
+        // Update the forming candle from LiveFeed cache when available
+        if (! empty($data['candles']) && ($q = LiveFeed::quotes([$fyersSym])[$fyersSym] ?? null)) {
+            $n = count($data['candles']);
+            $last = $data['candles'][$n - 1];
+            $now = time() + 19800;
+            $period = $tf * 60;
+            if ($now < $last['time'] + $period) {
+                $data['candles'][$n - 1] = ['time' => $last['time'], 'open' => $last['open'], 'high' => max($last['high'], $q['lp']), 'low' => min($last['low'], $q['lp']), 'close' => $q['lp']];
+            } elseif ($now - $last['time'] < 2 * $period + 600 && gmdate('Y-m-d', $now) === gmdate('Y-m-d', $last['time'])) {
+                $t = $last['time'] + intdiv($now - $last['time'], $period) * $period;
+                $data['candles'][] = ['time' => $t, 'open' => $last['close'], 'high' => max($last['close'], $q['lp']), 'low' => min($last['close'], $q['lp']), 'close' => $q['lp']];
+            }
+            $data['live'] = true;
         }
 
         return $data;
