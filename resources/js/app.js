@@ -557,114 +557,26 @@ class RayOverlay {
 }
 
 // ---------------------------------------------------------------- live chart
-Alpine.data('liveChart', (cfg) => ({
-    tf: 5, chartType: 'candles', drawTool: null, drawPending: null, userLinesCount: 0,
-    loading: true, error: null, show: { ema: true, vwap: true, levels: true, trend: true, pivots: false, oi: true, sma200: false, flow: true },
-    meta: null, flowLive: null, flowInfo: null,
-    isPrimary: cfg.isPrimary !== false,
-    activeSymbol: cfg.symbol || 'nifty',
-    fallbackSymbol: cfg.fallbackSymbol || 'nifty_fut',
-    activeLabel: cfg.label || 'Nifty 50',
-    isOptionSelected: false,
+Alpine.data('liveChart', (cfg) => {
+    // Private per-instance state kept outside Alpine's reactive Proxy so nested/sibling
+    // chart components can never collide or share chart/series references.
+    const inst = {
+        chart: null,
+        series: {},
+        priceLines: [],
+        trendSeries: [],
+        userPriceLines: [],
+        drawings: { rays: [], hlines: [] },
+        oiData: null,
+        lastData: null,
+        heat: null,
+        rayOverlay: null,
+        stop: null,
+        storageKey: cfg.storageKey || 'tw-chart',
+        drawingsKey: (cfg.storageKey || 'tw-chart') + '-drawings',
+    };
 
-    init() {
-        this.chart = null; this.series = {}; this.priceLines = []; this.trendSeries = []; this.userPriceLines = []; this.drawings = { rays: [], hlines: [] };
-        this.oiData = null; this.lastData = null;
-        this.storageKey = cfg.storageKey || 'tw-chart';
-        this.drawingsKey = this.storageKey + '-drawings';
-        try {
-            const s = JSON.parse(localStorage.getItem(this.storageKey) || 'null');
-            if (s) {
-                this.tf = [1, 3, 5, 15, 60].includes(+s.tf) ? +s.tf : 5;
-                this.chartType = ['candles', 'bars', 'line', 'area'].includes(s.chartType) ? s.chartType : 'candles';
-                Object.assign(this.show, s.show || {});
-                if (!this.isPrimary && (s.fallbackSymbol === 'banknifty' || s.fallbackSymbol === 'nifty_fut')) {
-                    this.fallbackSymbol = s.fallbackSymbol;
-                    this.activeSymbol = s.fallbackSymbol;
-                    this.activeLabel = s.fallbackSymbol === 'banknifty' ? 'Bank Nifty' : 'Nifty Futures';
-                }
-            }
-            const d = JSON.parse(localStorage.getItem(this.drawingsKey) || 'null');
-            if (d) this.drawings = { rays: Array.isArray(d.rays) ? d.rays : [], hlines: Array.isArray(d.hlines) ? d.hlines : [] };
-        } catch (e) { /* ignore */ }
-        this.userLinesCount = this.drawings.rays.length + this.drawings.hlines.length;
-        this.build();
-        this.stop = every(cfg.refresh * 1000, () => this.load(false));
-        window.addEventListener('tw-theme', () => this.applyTheme());
-        if (this.isPrimary) {
-            window.addEventListener('tw-options', (e) => { this.oiData = e.detail; this.drawLevels(); });
-        } else if (cfg.listenOptionSelect) {
-            window.addEventListener('tw-select-chart', (e) => {
-                const detail = e.detail;
-                if (!detail?.symbol) {
-                    this.clearSelectedSymbol();
-                    return;
-                }
-                this.activeSymbol = detail.symbol;
-                this.activeLabel = detail.label || detail.symbol.replace(/^[A-Z]+:/, '');
-                this.isOptionSelected = true;
-                this.drawPending = null;
-                this.loading = true;
-                this.lastData = null;
-                this.load(true);
-            });
-        }
-        window.addEventListener('tw-tick', (e) => this.applyTick(e.detail));
-        this.$watch('show', () => { this.persist(); this.render(this.lastData, false); }, { deep: true });
-    },
-    setFallback(sym) {
-        if (this.isPrimary) return;
-        this.fallbackSymbol = sym;
-        this.activeSymbol = sym;
-        this.activeLabel = sym === 'banknifty' ? 'Bank Nifty' : 'Nifty Futures';
-        this.isOptionSelected = false;
-        this.drawPending = null;
-        this.loading = true;
-        this.lastData = null;
-        this.persist();
-        window.dispatchEvent(new CustomEvent('tw-chart-fallback', { detail: sym }));
-        this.load(true);
-    },
-    clearSelectedSymbol() {
-        if (this.isPrimary) return;
-        this.setFallback(this.fallbackSymbol || 'nifty_fut');
-    },
-    setChartType(type) {
-        if (this.chartType === type) return;
-        this.chartType = type;
-        this.persist();
-        this.renderMainSeries();
-        this.drawLevels();
-        this.renderUserDrawings();
-        if (this.lastData && this.isPrimary) this.drawFlow(this.lastData);
-    },
-    setDrawTool(tool) {
-        this.drawTool = this.drawTool === tool ? null : tool;
-        this.drawPending = null;
-    },
-    clearDrawings() {
-        this.drawings = { rays: [], hlines: [] };
-        this.drawPending = null;
-        this.drawTool = null;
-        this.saveDrawings();
-        this.renderUserDrawings();
-    },
-    fitChart() {
-        this.chart?.timeScale()?.fitContent();
-    },
-    saveDrawings() {
-        this.userLinesCount = this.drawings.rays.length + this.drawings.hlines.length;
-        try { localStorage.setItem(this.drawingsKey, JSON.stringify(this.drawings)); } catch (e) { /* ignore */ }
-    },
-    activeMainSeries() {
-        return {
-            candles: this.series.candles,
-            bars: this.series.bars,
-            line: this.series.line,
-            area: this.series.area,
-        }[this.chartType] || this.series.candles;
-    },
-    sanitizeSeries(arr) {
+    const sanitizeSeries = (arr) => {
         if (!Array.isArray(arr) || !arr.length) return [];
         const byTime = new Map();
         for (const item of arr) {
@@ -672,250 +584,382 @@ Alpine.data('liveChart', (cfg) => ({
             byTime.set(+item.time, item);
         }
         return Array.from(byTime.values()).sort((a, b) => +a.time - +b.time);
-    },
-    renderMainSeries() {
-        if (!this.lastData?.candles) return;
-        const ohlc = this.sanitizeSeries(this.lastData.candles);
-        const pts = ohlc.map((c) => ({ time: c.time, value: c.close }));
-        this.series.candles?.setData(this.chartType === 'candles' ? ohlc : []);
-        this.series.bars?.setData(this.chartType === 'bars' ? ohlc : []);
-        this.series.line?.setData(this.chartType === 'line' ? pts : []);
-        this.series.area?.setData(this.chartType === 'area' ? pts : []);
-        this.series.candles?.applyOptions({ visible: this.chartType === 'candles' });
-        this.series.bars?.applyOptions({ visible: this.chartType === 'bars' });
-        this.series.line?.applyOptions({ visible: this.chartType === 'line' });
-        this.series.area?.applyOptions({ visible: this.chartType === 'area' });
-        this.rayOverlay?.setSeries(this.activeMainSeries());
-    },
-    renderUserDrawings() {
-        this.userPriceLines.forEach((l) => { try { l.series.removePriceLine(l.line); } catch (e) { /* ignore */ } });
-        this.userPriceLines = [];
-        if (!this.chart) return;
-        const plainRays = (this.drawings.rays || [])
-            .filter((r) => r?.from && r?.to && r.from.time != null && r.to.time != null)
-            .map((r) => ({ from: { time: +r.from.time, value: +r.from.value }, to: { time: +r.to.time, value: +r.to.value } }));
-        this.rayOverlay?.setSeries(this.activeMainSeries());
-        this.rayOverlay?.setData(plainRays);
-        const host = this.activeMainSeries();
-        if (host) {
-            for (const p of this.drawings.hlines) {
-                const line = host.createPriceLine({ price: +p, color: '#f59e0b', title: 'Line', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true });
-                this.userPriceLines.push({ series: host, line });
-            }
-        }
-    },
-    handleChartClick(param) {
-        if (!this.drawTool || !param?.point) return;
-        const host = this.activeMainSeries();
-        if (!host) return;
-        const price = host.coordinateToPrice(param.point.y);
-        if (price === null || price === undefined || Number.isNaN(price)) return;
-        const rounded = Math.round(price * 20) / 20;
+    };
 
-        if (this.drawTool === 'hline') {
-            this.drawings.hlines.push(rounded);
+    return {
+        tf: 5,
+        chartType: 'candles',
+        drawTool: null,
+        drawPending: null,
+        userLinesCount: 0,
+        loading: true,
+        error: null,
+        show: { ema: true, vwap: true, levels: true, trend: true, pivots: false, oi: true, sma200: false, flow: true },
+        meta: null,
+        flowLive: null,
+        flowInfo: null,
+        isPrimary: cfg.isPrimary !== false,
+        activeSymbol: cfg.symbol || 'nifty',
+        fallbackSymbol: cfg.fallbackSymbol || 'nifty_fut',
+        activeLabel: cfg.label || 'Nifty 50',
+        isOptionSelected: false,
+
+        init() {
+            inst.chart = null;
+            inst.series = {};
+            inst.priceLines = [];
+            inst.trendSeries = [];
+            inst.userPriceLines = [];
+            inst.drawings = { rays: [], hlines: [] };
+            inst.oiData = null;
+            inst.lastData = null;
+
+            try {
+                const s = JSON.parse(localStorage.getItem(inst.storageKey) || 'null');
+                if (s) {
+                    this.tf = [1, 3, 5, 15, 60].includes(+s.tf) ? +s.tf : 5;
+                    this.chartType = ['candles', 'bars', 'line', 'area'].includes(s.chartType) ? s.chartType : 'candles';
+                    Object.assign(this.show, s.show || {});
+                    if (!this.isPrimary && (s.fallbackSymbol === 'banknifty' || s.fallbackSymbol === 'nifty_fut')) {
+                        this.fallbackSymbol = s.fallbackSymbol;
+                        this.activeSymbol = s.fallbackSymbol;
+                        this.activeLabel = s.fallbackSymbol === 'banknifty' ? 'Bank Nifty' : 'Nifty Futures';
+                    }
+                }
+                const d = JSON.parse(localStorage.getItem(inst.drawingsKey) || 'null');
+                if (d) {
+                    inst.drawings = {
+                        rays: Array.isArray(d.rays) ? d.rays : [],
+                        hlines: Array.isArray(d.hlines) ? d.hlines : [],
+                    };
+                }
+            } catch (e) { /* ignore */ }
+
+            this.userLinesCount = inst.drawings.rays.length + inst.drawings.hlines.length;
+            this.build();
+            inst.stop = every(cfg.refresh * 1000, () => this.load(false));
+            window.addEventListener('tw-theme', () => this.applyTheme());
+            if (this.isPrimary) {
+                window.addEventListener('tw-options', (e) => { inst.oiData = e.detail; this.drawLevels(); });
+            } else if (cfg.listenOptionSelect) {
+                window.addEventListener('tw-select-chart', (e) => {
+                    const detail = e.detail;
+                    if (!detail?.symbol) {
+                        this.clearSelectedSymbol();
+                        return;
+                    }
+                    this.activeSymbol = detail.symbol;
+                    this.activeLabel = detail.label || detail.symbol.replace(/^[A-Z]+:/, '');
+                    this.isOptionSelected = true;
+                    this.drawPending = null;
+                    this.loading = true;
+                    inst.lastData = null;
+                    this.load(true);
+                });
+            }
+            window.addEventListener('tw-tick', (e) => this.applyTick(e.detail));
+            this.$watch('show', () => { this.persist(); this.render(inst.lastData, false); }, { deep: true });
+        },
+        setFallback(sym) {
+            if (this.isPrimary) return;
+            this.fallbackSymbol = sym;
+            this.activeSymbol = sym;
+            this.activeLabel = sym === 'banknifty' ? 'Bank Nifty' : 'Nifty Futures';
+            this.isOptionSelected = false;
+            this.drawPending = null;
+            this.loading = true;
+            inst.lastData = null;
+            this.persist();
+            window.dispatchEvent(new CustomEvent('tw-chart-fallback', { detail: sym }));
+            this.load(true);
+        },
+        clearSelectedSymbol() {
+            if (this.isPrimary) return;
+            this.setFallback(this.fallbackSymbol || 'nifty_fut');
+        },
+        setChartType(type) {
+            if (this.chartType === type) return;
+            this.chartType = type;
+            this.persist();
+            this.renderMainSeries();
+            this.drawLevels();
+            this.renderUserDrawings();
+            if (inst.lastData && this.isPrimary) this.drawFlow(inst.lastData);
+        },
+        setDrawTool(tool) {
+            this.drawTool = this.drawTool === tool ? null : tool;
+            this.drawPending = null;
+        },
+        clearDrawings() {
+            inst.drawings = { rays: [], hlines: [] };
+            this.drawPending = null;
+            this.drawTool = null;
             this.saveDrawings();
             this.renderUserDrawings();
-            this.drawTool = null;
-            return;
-        }
-        if (this.drawTool === 'ray' && param.time) {
-            if (!this.drawPending) {
-                this.drawPending = { time: param.time, value: rounded };
-            } else {
-                this.drawings.rays.push({ from: this.drawPending, to: { time: param.time, value: rounded } });
-                this.drawPending = null;
-                this.drawTool = null;
+        },
+        fitChart() {
+            inst.chart?.timeScale()?.fitContent();
+        },
+        saveDrawings() {
+            this.userLinesCount = inst.drawings.rays.length + inst.drawings.hlines.length;
+            try { localStorage.setItem(inst.drawingsKey, JSON.stringify(inst.drawings)); } catch (e) { /* ignore */ }
+        },
+        activeMainSeries() {
+            return {
+                candles: inst.series.candles,
+                bars: inst.series.bars,
+                line: inst.series.line,
+                area: inst.series.area,
+            }[this.chartType] || inst.series.candles;
+        },
+        renderMainSeries() {
+            if (!inst.lastData?.candles) return;
+            const ohlc = sanitizeSeries(inst.lastData.candles);
+            const pts = ohlc.map((c) => ({ time: c.time, value: c.close }));
+            inst.series.candles?.setData(this.chartType === 'candles' ? ohlc : []);
+            inst.series.bars?.setData(this.chartType === 'bars' ? ohlc : []);
+            inst.series.line?.setData(this.chartType === 'line' ? pts : []);
+            inst.series.area?.setData(this.chartType === 'area' ? pts : []);
+            inst.series.candles?.applyOptions({ visible: this.chartType === 'candles' });
+            inst.series.bars?.applyOptions({ visible: this.chartType === 'bars' });
+            inst.series.line?.applyOptions({ visible: this.chartType === 'line' });
+            inst.series.area?.applyOptions({ visible: this.chartType === 'area' });
+            inst.rayOverlay?.setSeries(this.activeMainSeries());
+        },
+        renderUserDrawings() {
+            inst.userPriceLines.forEach((l) => { try { l.series.removePriceLine(l.line); } catch (e) { /* ignore */ } });
+            inst.userPriceLines = [];
+            if (!inst.chart) return;
+            const plainRays = (inst.drawings.rays || [])
+                .filter((r) => r?.from && r?.to && r.from.time != null && r.to.time != null)
+                .map((r) => ({ from: { time: +r.from.time, value: +r.from.value }, to: { time: +r.to.time, value: +r.to.value } }));
+            inst.rayOverlay?.setSeries(this.activeMainSeries());
+            inst.rayOverlay?.setData(plainRays);
+            const host = this.activeMainSeries();
+            if (host) {
+                for (const p of inst.drawings.hlines) {
+                    const line = host.createPriceLine({ price: +p, color: '#f59e0b', title: 'Line', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true });
+                    inst.userPriceLines.push({ series: host, line });
+                }
+            }
+        },
+        handleChartClick(param) {
+            if (!this.drawTool || !param?.point) return;
+            const host = this.activeMainSeries();
+            if (!host) return;
+            const price = host.coordinateToPrice(param.point.y);
+            if (price === null || price === undefined || Number.isNaN(price)) return;
+            const rounded = Math.round(price * 20) / 20;
+
+            if (this.drawTool === 'hline') {
+                inst.drawings.hlines.push(rounded);
                 this.saveDrawings();
                 this.renderUserDrawings();
-            }
-        }
-    },
-    applyTick(t) {
-        let px = 0;
-        if (this.isPrimary) {
-            px = +(t?.spot || 0);
-        } else if (this.activeSymbol === 'nifty_fut') {
-            px = +(t?.fut_price || 0);
-        } else if (t?.quotes && t.quotes[this.activeSymbol]) {
-            px = +(t.quotes[this.activeSymbol] || 0);
-        }
-        if (!px || !this.lastData?.candles?.length || !this.series?.candles) return;
-        const candles = this.lastData.candles;
-        const last = candles[candles.length - 1];
-        const next = {
-            ...last,
-            close: px,
-            high: Math.max(last.high, px),
-            low: Math.min(last.low, px),
-        };
-        candles[candles.length - 1] = next;
-        try {
-            if (this.chartType === 'candles') this.series.candles.update(next);
-            else if (this.chartType === 'bars') this.series.bars.update(next);
-            else if (this.chartType === 'line') this.series.line.update({ time: next.time, value: px });
-            else if (this.chartType === 'area') this.series.area.update({ time: next.time, value: px });
-        } catch (e) { /* ignore out-of-order tick */ }
-        if (this.meta?.summary) this.meta.summary.last = px;
-    },
-    persist() {
-        try {
-            const payload = { tf: this.tf, chartType: this.chartType, show: this.show };
-            if (!this.isPrimary) payload.fallbackSymbol = this.fallbackSymbol;
-            localStorage.setItem(this.storageKey, JSON.stringify(payload));
-        } catch (e) { /* ignore */ }
-    },
-
-    colors() {
-        const d = isDark();
-        return { bg: d ? '#11141b' : '#ffffff', text: d ? '#cbd5e1' : '#334155', grid: d ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.06)', border: d ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.12)' };
-    },
-    applyTheme() {
-        if (!this.chart) return;
-        const c = this.colors();
-        this.chart.applyOptions({ layout: { background: { type: ColorType.Solid, color: c.bg }, textColor: c.text }, grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } }, rightPriceScale: { borderColor: c.border }, timeScale: { borderColor: c.border } });
-    },
-    build() {
-        const c = this.colors();
-        this.chart = createChart(this.$refs.chart, {
-            autoSize: true,
-            layout: { background: { type: ColorType.Solid, color: c.bg }, textColor: c.text, fontFamily: 'Inter, system-ui, sans-serif', panes: { separatorColor: c.border } },
-            grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
-            crosshair: { mode: CrosshairMode.Normal },
-            rightPriceScale: { borderColor: c.border },
-            timeScale: { borderColor: c.border, timeVisible: true, secondsVisible: false, rightOffset: 6 },
-            localization: { priceFormatter: (p) => nf(2).format(p) },
-        });
-        this.series.candles = this.chart.addSeries(CandlestickSeries, {
-            upColor: '#2563eb', borderUpColor: '#2563eb', wickUpColor: '#2563eb',
-            downColor: '#dc2626', borderDownColor: '#dc2626', wickDownColor: '#dc2626',
-        });
-        this.series.bars = this.chart.addSeries(BarSeries, {
-            upColor: '#2563eb', downColor: '#dc2626', visible: false,
-        });
-        this.series.line = this.chart.addSeries(LineSeries, {
-            color: '#2563eb', lineWidth: 2, visible: false,
-        });
-        this.series.area = this.chart.addSeries(AreaSeries, {
-            lineColor: '#2563eb', topColor: 'rgba(37, 99, 235, 0.25)', bottomColor: 'rgba(37, 99, 235, 0.01)', lineWidth: 2, visible: false,
-        });
-        this.chart.subscribeClick((param) => this.handleChartClick(param));
-        const line = (color, width = 1.5, style = LineStyle.Solid) => this.chart.addSeries(LineSeries, { color, lineWidth: width, lineStyle: style, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-        this.series.ema9 = line('#f59e0b', 1);
-        this.series.ema20 = line('#8b5cf6');
-        this.series.ema50 = line('#0ea5e9');
-        this.series.sma200 = line('#64748b', 1.5, LineStyle.Dashed);
-        this.series.vwap = line('#e11d48', 2, LineStyle.Dotted);
-        // RSI in its own pane
-        this.series.rsi = this.chart.addSeries(LineSeries, { color: '#7c3aed', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true }, 1);
-        this.series.rsi.createPriceLine({ price: 70, color: '#dc2626', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
-        this.series.rsi.createPriceLine({ price: 30, color: '#059669', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
-        try { this.chart.panes()[1]?.setHeight(90); } catch (e) { /* older API */ }
-        // Order flow: delta histogram in its own pane and dominance heat behind the candles (signal arrows removed)
-        this.series.delta = this.chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'volume' }, base: 0 }, 2);
-        try { this.chart.panes()[2]?.setHeight(70); } catch (e) { /* older API */ }
-        this.heat = new DominanceHeat();
-        this.series.candles.attachPrimitive(this.heat);
-        this.rayOverlay = new RayOverlay();
-        this.series.candles.attachPrimitive(this.rayOverlay);
-    },
-    setTf(tf) { this.tf = tf; this.persist(); this.load(true); },
-
-    async load(fit) {
-        if (!this.lastData) fit = true;
-        try {
-            const symParam = !this.isPrimary && this.activeSymbol ? '&symbol=' + encodeURIComponent(this.activeSymbol) : '';
-            const d = await api(cfg.url + '?tf=' + this.tf + symParam);
-            if (!d) return;
-            if (!d.candles?.length) {
-                this.error = d.error || 'No data';
-                this.lastData = null;
-                this.meta = { source: d.source, summary: null };
-                this.loading = false;
+                this.drawTool = null;
                 return;
             }
-            this.error = null; this.lastData = d; this.meta = { source: d.source, summary: d.summary };
-            this.render(d, fit);
+            if (this.drawTool === 'ray' && param.time) {
+                if (!this.drawPending) {
+                    this.drawPending = { time: param.time, value: rounded };
+                } else {
+                    inst.drawings.rays.push({ from: { time: +this.drawPending.time, value: +this.drawPending.value }, to: { time: +param.time, value: rounded } });
+                    this.drawPending = null;
+                    this.drawTool = null;
+                    this.saveDrawings();
+                    this.renderUserDrawings();
+                }
+            }
+        },
+        applyTick(t) {
+            let px = 0;
             if (this.isPrimary) {
-                window.dispatchEvent(new CustomEvent('tw-tech', { detail: d }));
+                px = +(t?.spot || 0);
+            } else if (this.activeSymbol === 'nifty_fut') {
+                px = +(t?.fut_price || 0);
+            } else if (t?.quotes && t.quotes[this.activeSymbol]) {
+                px = +(t.quotes[this.activeSymbol] || 0);
             }
-        } catch (e) { this.error = e.message; }
-        this.loading = false;
-    },
+            if (!px || !inst.lastData?.candles?.length || !inst.series?.candles) return;
+            const candles = inst.lastData.candles;
+            const last = candles[candles.length - 1];
+            const next = {
+                ...last,
+                close: px,
+                high: Math.max(last.high, px),
+                low: Math.min(last.low, px),
+            };
+            candles[candles.length - 1] = next;
+            try {
+                if (this.chartType === 'candles') inst.series.candles.update(next);
+                else if (this.chartType === 'bars') inst.series.bars.update(next);
+                else if (this.chartType === 'line') inst.series.line.update({ time: next.time, value: px });
+                else if (this.chartType === 'area') inst.series.area.update({ time: next.time, value: px });
+            } catch (e) { /* ignore out-of-order tick */ }
+            if (this.meta?.summary) this.meta.summary.last = px;
+        },
+        persist() {
+            try {
+                const payload = { tf: this.tf, chartType: this.chartType, show: { ...this.show } };
+                if (!this.isPrimary) payload.fallbackSymbol = this.fallbackSymbol;
+                localStorage.setItem(inst.storageKey, JSON.stringify(payload));
+            } catch (e) { /* ignore */ }
+        },
 
-    render(d, fit) {
-        if (!d) return;
-        this.renderMainSeries();
-        try { this.series.ema9.setData(this.show.ema ? this.sanitizeSeries(d.ema9) : []); } catch (e) { /* ignore */ }
-        try { this.series.ema20.setData(this.show.ema ? this.sanitizeSeries(d.ema20) : []); } catch (e) { /* ignore */ }
-        try { this.series.ema50.setData(this.show.ema ? this.sanitizeSeries(d.ema50) : []); } catch (e) { /* ignore */ }
-        try { this.series.sma200.setData(this.show.sma200 ? this.sanitizeSeries(d.sma200) : []); } catch (e) { /* ignore */ }
-        try { this.series.vwap.setData(this.show.vwap ? this.sanitizeSeries(d.vwap) : []); } catch (e) { /* ignore */ }
-        try { this.series.rsi.setData(this.sanitizeSeries(d.rsi_series)); } catch (e) { /* ignore */ }
-
-        // trendlines: one 2-point line series each
-        this.trendSeries.forEach((s) => { try { this.chart.removeSeries(s); } catch (e) { /* ignore */ } });
-        this.trendSeries = [];
-        if (this.show.trend) {
-            for (const t of d.trendlines || []) {
-                try {
-                    if (!t?.from || !t?.to || t.from.time >= t.to.time) continue;
-                    const s = this.chart.addSeries(LineSeries, { color: t.type === 'support' ? '#2563eb' : '#dc2626', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-                    s.setData([t.from, t.to]);
-                    this.trendSeries.push(s);
-                } catch (e) { /* ignore */ }
-            }
-        }
-        try { this.drawLevels(); } catch (e) { /* ignore */ }
-        try { this.renderUserDrawings(); } catch (e) { /* ignore */ }
-        try { this.drawFlow(d); } catch (e) { /* ignore */ }
-        if (fit) {
-            this.chart.timeScale().fitContent();
-            requestAnimationFrame(() => {
-                try {
-                    const el = this.$refs.chart;
-                    if (el && el.clientWidth > 0 && el.clientHeight > 0) {
-                        this.chart.resize(el.clientWidth, el.clientHeight);
-                    }
-                    this.chart.timeScale().fitContent();
-                } catch (e) { /* ignore */ }
+        colors() {
+            const d = isDark();
+            return { bg: d ? '#11141b' : '#ffffff', text: d ? '#cbd5e1' : '#334155', grid: d ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.06)', border: d ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.12)' };
+        },
+        applyTheme() {
+            if (!inst.chart) return;
+            const c = this.colors();
+            inst.chart.applyOptions({ layout: { background: { type: ColorType.Solid, color: c.bg }, textColor: c.text }, grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } }, rightPriceScale: { borderColor: c.border }, timeScale: { borderColor: c.border } });
+        },
+        build() {
+            const c = this.colors();
+            inst.chart = createChart(this.$refs.chart, {
+                autoSize: true,
+                layout: { background: { type: ColorType.Solid, color: c.bg }, textColor: c.text, fontFamily: 'Inter, system-ui, sans-serif', panes: { separatorColor: c.border } },
+                grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
+                crosshair: { mode: CrosshairMode.Normal },
+                rightPriceScale: { borderColor: c.border },
+                timeScale: { borderColor: c.border, timeVisible: true, secondsVisible: false, rightOffset: 6 },
+                localization: { priceFormatter: (p) => nf(2).format(p) },
             });
-        }
-    },
+            inst.series.candles = inst.chart.addSeries(CandlestickSeries, {
+                upColor: '#2563eb', borderUpColor: '#2563eb', wickUpColor: '#2563eb',
+                downColor: '#dc2626', borderDownColor: '#dc2626', wickDownColor: '#dc2626',
+            });
+            inst.series.bars = inst.chart.addSeries(BarSeries, {
+                upColor: '#2563eb', downColor: '#dc2626', visible: false,
+            });
+            inst.series.line = inst.chart.addSeries(LineSeries, {
+                color: '#2563eb', lineWidth: 2, visible: false,
+            });
+            inst.series.area = inst.chart.addSeries(AreaSeries, {
+                lineColor: '#2563eb', topColor: 'rgba(37, 99, 235, 0.25)', bottomColor: 'rgba(37, 99, 235, 0.01)', lineWidth: 2, visible: false,
+            });
+            inst.chart.subscribeClick((param) => this.handleChartClick(param));
+            const line = (color, width = 1.5, style = LineStyle.Solid) => inst.chart.addSeries(LineSeries, { color, lineWidth: width, lineStyle: style, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+            inst.series.ema9 = line('#f59e0b', 1);
+            inst.series.ema20 = line('#8b5cf6');
+            inst.series.ema50 = line('#0ea5e9');
+            inst.series.sma200 = line('#64748b', 1.5, LineStyle.Dashed);
+            inst.series.vwap = line('#e11d48', 2, LineStyle.Dotted);
+            // RSI in its own pane
+            inst.series.rsi = inst.chart.addSeries(LineSeries, { color: '#7c3aed', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true }, 1);
+            inst.series.rsi.createPriceLine({ price: 70, color: '#dc2626', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
+            inst.series.rsi.createPriceLine({ price: 30, color: '#059669', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
+            try { inst.chart.panes()[1]?.setHeight(90); } catch (e) { /* older API */ }
+            // Order flow: delta histogram in its own pane and dominance heat behind the candles (signal arrows removed)
+            inst.series.delta = inst.chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'volume' }, base: 0 }, 2);
+            try { inst.chart.panes()[2]?.setHeight(70); } catch (e) { /* older API */ }
+            inst.heat = new DominanceHeat();
+            inst.series.candles.attachPrimitive(inst.heat);
+            inst.rayOverlay = new RayOverlay();
+            inst.series.candles.attachPrimitive(inst.rayOverlay);
+        },
+        setTf(tf) { this.tf = tf; this.persist(); this.load(true); },
 
-    // Who is dominating: heat behind candles and delta bars (arrow signal markers removed)
-    drawFlow(d) {
-        const f = this.show.flow ? d.flow : null;
-        this.flowLive = f?.live || null;
-        this.flowInfo = f ? { samples: f.samples, lots: f.threshold_lots, power: (f.power || []).length } : null;
-        const bars = this.sanitizeSeries(f?.bars || []);
-        this.heat?.setData(bars);
-        this.series.delta?.setData(bars.map((b) => ({
-            time: b.time, value: b.delta,
-            color: b.delta >= 0 ? (b.src === 'est' ? 'rgba(37,99,235,0.45)' : '#2563eb') : (b.src === 'est' ? 'rgba(220,38,38,0.45)' : '#dc2626'),
-        })));
-    },
+        async load(fit) {
+            if (!inst.lastData) fit = true;
+            try {
+                const symParam = !this.isPrimary && this.activeSymbol ? '&symbol=' + encodeURIComponent(this.activeSymbol) : '';
+                const d = await api(cfg.url + '?tf=' + this.tf + symParam);
+                if (!d) return;
+                if (!d.candles?.length) {
+                    this.error = d.error || 'No data';
+                    inst.lastData = null;
+                    this.meta = { source: d.source, summary: null };
+                    this.loading = false;
+                    return;
+                }
+                this.error = null;
+                inst.lastData = d;
+                this.meta = { source: d.source, summary: d.summary };
+                this.render(d, fit);
+                if (this.isPrimary) {
+                    window.dispatchEvent(new CustomEvent('tw-tech', { detail: d }));
+                }
+            } catch (e) { this.error = e.message; }
+            this.loading = false;
+        },
 
-    drawLevels() {
-        const s = this.activeMainSeries(); const d = this.lastData;
-        if (!s || !d) return;
-        this.priceLines.forEach((l) => { try { (l.series || s).removePriceLine(l.line || l); } catch (e) { /* ignore */ } });
-        this.priceLines = [];
-        const add = (price, color, title, style = LineStyle.Solid, width = 1) => price && this.priceLines.push({ series: s, line: s.createPriceLine({ price, color, title, lineStyle: style, lineWidth: width, axisLabelVisible: true }) });
-        if (this.show.levels) {
-            (d.levels?.support || []).forEach((l, i) => add(l.price, '#2563eb', i === 0 ? 'S' : '', LineStyle.Solid, i === 0 ? 2 : 1));
-            (d.levels?.resistance || []).forEach((l, i) => add(l.price, '#dc2626', i === 0 ? 'R' : '', LineStyle.Solid, i === 0 ? 2 : 1));
-        }
-        if (this.show.pivots && d.pivots) {
-            for (const k of ['R2', 'R1', 'P', 'S1', 'S2']) add(d.pivots[k], '#94a3b8', k, LineStyle.Dotted);
-        }
-        if (this.show.oi && this.isPrimary && this.oiData) {
-            add(this.oiData.support?.[0]?.strike, '#059669', 'PE OI', LineStyle.Dashed);
-            add(this.oiData.resistance?.[0]?.strike, '#ea580c', 'CE OI', LineStyle.Dashed);
-            add(this.oiData.max_pain, '#a855f7', 'Max pain', LineStyle.LargeDashed);
-        }
-    },
-}));
+        render(d, fit) {
+            if (!d) return;
+            this.renderMainSeries();
+            try { inst.series.ema9.setData(this.show.ema ? sanitizeSeries(d.ema9) : []); } catch (e) { /* ignore */ }
+            try { inst.series.ema20.setData(this.show.ema ? sanitizeSeries(d.ema20) : []); } catch (e) { /* ignore */ }
+            try { inst.series.ema50.setData(this.show.ema ? sanitizeSeries(d.ema50) : []); } catch (e) { /* ignore */ }
+            try { inst.series.sma200.setData(this.show.sma200 ? sanitizeSeries(d.sma200) : []); } catch (e) { /* ignore */ }
+            try { inst.series.vwap.setData(this.show.vwap ? sanitizeSeries(d.vwap) : []); } catch (e) { /* ignore */ }
+            try { inst.series.rsi.setData(sanitizeSeries(d.rsi_series)); } catch (e) { /* ignore */ }
+
+            // trendlines: one 2-point line series each
+            inst.trendSeries.forEach((s) => { try { inst.chart.removeSeries(s); } catch (e) { /* ignore */ } });
+            inst.trendSeries = [];
+            if (this.show.trend) {
+                for (const t of d.trendlines || []) {
+                    try {
+                        if (!t?.from || !t?.to || t.from.time >= t.to.time) continue;
+                        const s = inst.chart.addSeries(LineSeries, { color: t.type === 'support' ? '#2563eb' : '#dc2626', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+                        s.setData([t.from, t.to]);
+                        inst.trendSeries.push(s);
+                    } catch (e) { /* ignore */ }
+                }
+            }
+            try { this.drawLevels(); } catch (e) { /* ignore */ }
+            try { this.renderUserDrawings(); } catch (e) { /* ignore */ }
+            try { this.drawFlow(d); } catch (e) { /* ignore */ }
+            if (fit) {
+                inst.chart?.timeScale()?.fitContent();
+                requestAnimationFrame(() => {
+                    try {
+                        const el = this.$refs.chart;
+                        if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+                            inst.chart.resize(el.clientWidth, el.clientHeight);
+                        }
+                        inst.chart?.timeScale()?.fitContent();
+                    } catch (e) { /* ignore */ }
+                });
+            }
+        },
+
+        // Who is dominating: heat behind candles and delta bars (arrow signal markers removed)
+        drawFlow(d) {
+            const f = this.show.flow ? d.flow : null;
+            this.flowLive = f?.live || null;
+            this.flowInfo = f ? { samples: f.samples, lots: f.threshold_lots, power: (f.power || []).length } : null;
+            const bars = sanitizeSeries(f?.bars || []);
+            inst.heat?.setData(bars);
+            inst.series.delta?.setData(bars.map((b) => ({
+                time: b.time,
+                value: b.delta,
+                color: b.delta >= 0 ? (b.src === 'est' ? 'rgba(37,99,235,0.45)' : '#2563eb') : (b.src === 'est' ? 'rgba(220,38,38,0.45)' : '#dc2626'),
+            })));
+        },
+
+        drawLevels() {
+            const s = this.activeMainSeries();
+            const d = inst.lastData;
+            if (!s || !d) return;
+            inst.priceLines.forEach((l) => { try { (l.series || s).removePriceLine(l.line || l); } catch (e) { /* ignore */ } });
+            inst.priceLines = [];
+            const add = (price, color, title, style = LineStyle.Solid, width = 1) => price && inst.priceLines.push({ series: s, line: s.createPriceLine({ price, color, title, lineStyle: style, lineWidth: width, axisLabelVisible: true }) });
+            if (this.show.levels) {
+                (d.levels?.support || []).forEach((l, i) => add(l.price, '#2563eb', i === 0 ? 'S' : '', LineStyle.Solid, i === 0 ? 2 : 1));
+                (d.levels?.resistance || []).forEach((l, i) => add(l.price, '#dc2626', i === 0 ? 'R' : '', LineStyle.Solid, i === 0 ? 2 : 1));
+            }
+            if (this.show.pivots && d.pivots) {
+                for (const k of ['R2', 'R1', 'P', 'S1', 'S2']) add(d.pivots[k], '#94a3b8', k, LineStyle.Dotted);
+            }
+            if (this.show.oi && this.isPrimary && inst.oiData) {
+                add(inst.oiData.support?.[0]?.strike, '#059669', 'PE OI', LineStyle.Dashed);
+                add(inst.oiData.resistance?.[0]?.strike, '#ea580c', 'CE OI', LineStyle.Dashed);
+                add(inst.oiData.max_pain, '#a855f7', 'Max pain', LineStyle.LargeDashed);
+            }
+        },
+    };
+});
 
 // ---------------------------------------------------------------- AI chat
 function md(text) {
