@@ -1,5 +1,5 @@
 import Alpine from 'alpinejs';
-import { createChart, createSeriesMarkers, CandlestickSeries, BarSeries, LineSeries, AreaSeries, BaselineSeries, HistogramSeries, LineStyle, CrosshairMode, ColorType } from 'lightweight-charts';
+import { createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, BaselineSeries, HistogramSeries, LineStyle, CrosshairMode, ColorType } from 'lightweight-charts';
 
 // ---------------------------------------------------------------- helpers
 const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content;
@@ -575,8 +575,8 @@ Alpine.data('liveChart', (cfg) => ({
         try {
             const s = JSON.parse(localStorage.getItem(this.storageKey) || 'null');
             if (s) {
-                this.tf = s.tf ?? 5;
-                this.chartType = s.chartType || 'candles';
+                this.tf = [1, 3, 5, 15, 60].includes(+s.tf) ? +s.tf : 5;
+                this.chartType = ['candles', 'bars', 'line', 'area'].includes(s.chartType) ? s.chartType : 'candles';
                 Object.assign(this.show, s.show || {});
                 if (!this.isPrimary && (s.fallbackSymbol === 'banknifty' || s.fallbackSymbol === 'nifty_fut')) {
                     this.fallbackSymbol = s.fallbackSymbol;
@@ -664,9 +664,18 @@ Alpine.data('liveChart', (cfg) => ({
             area: this.series.area,
         }[this.chartType] || this.series.candles;
     },
+    sanitizeSeries(arr) {
+        if (!Array.isArray(arr) || !arr.length) return [];
+        const byTime = new Map();
+        for (const item of arr) {
+            if (!item || item.time === undefined || item.time === null || Number.isNaN(+item.time)) continue;
+            byTime.set(+item.time, item);
+        }
+        return Array.from(byTime.values()).sort((a, b) => +a.time - +b.time);
+    },
     renderMainSeries() {
         if (!this.lastData?.candles) return;
-        const ohlc = this.lastData.candles;
+        const ohlc = this.sanitizeSeries(this.lastData.candles);
         const pts = ohlc.map((c) => ({ time: c.time, value: c.close }));
         this.series.candles?.setData(this.chartType === 'candles' ? ohlc : []);
         this.series.bars?.setData(this.chartType === 'bars' ? ohlc : []);
@@ -682,8 +691,11 @@ Alpine.data('liveChart', (cfg) => ({
         this.userPriceLines.forEach((l) => { try { l.series.removePriceLine(l.line); } catch (e) { /* ignore */ } });
         this.userPriceLines = [];
         if (!this.chart) return;
+        const plainRays = (this.drawings.rays || [])
+            .filter((r) => r?.from && r?.to && r.from.time != null && r.to.time != null)
+            .map((r) => ({ from: { time: +r.from.time, value: +r.from.value }, to: { time: +r.to.time, value: +r.to.value } }));
         this.rayOverlay?.setSeries(this.activeMainSeries());
-        this.rayOverlay?.setData(this.drawings.rays);
+        this.rayOverlay?.setData(plainRays);
         const host = this.activeMainSeries();
         if (host) {
             for (const p of this.drawings.hlines) {
@@ -799,10 +811,9 @@ Alpine.data('liveChart', (cfg) => ({
         this.series.rsi.createPriceLine({ price: 70, color: '#dc2626', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
         this.series.rsi.createPriceLine({ price: 30, color: '#059669', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
         try { this.chart.panes()[1]?.setHeight(90); } catch (e) { /* older API */ }
-        // Order flow: delta histogram in its own pane, power-trade markers and the dominance heat behind the candles
+        // Order flow: delta histogram in its own pane and dominance heat behind the candles (signal arrows removed)
         this.series.delta = this.chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'volume' }, base: 0 }, 2);
         try { this.chart.panes()[2]?.setHeight(70); } catch (e) { /* older API */ }
-        this.markers = createSeriesMarkers(this.series.candles, []);
         this.heat = new DominanceHeat();
         this.series.candles.attachPrimitive(this.heat);
         this.rayOverlay = new RayOverlay();
@@ -835,58 +846,54 @@ Alpine.data('liveChart', (cfg) => ({
     render(d, fit) {
         if (!d) return;
         this.renderMainSeries();
-        this.series.ema9.setData(this.show.ema ? d.ema9 : []);
-        this.series.ema20.setData(this.show.ema ? d.ema20 : []);
-        this.series.ema50.setData(this.show.ema ? d.ema50 : []);
-        this.series.sma200.setData(this.show.sma200 ? d.sma200 : []);
-        this.series.vwap.setData(this.show.vwap ? d.vwap : []);
-        this.series.rsi.setData(d.rsi_series || []);
+        try { this.series.ema9.setData(this.show.ema ? this.sanitizeSeries(d.ema9) : []); } catch (e) { /* ignore */ }
+        try { this.series.ema20.setData(this.show.ema ? this.sanitizeSeries(d.ema20) : []); } catch (e) { /* ignore */ }
+        try { this.series.ema50.setData(this.show.ema ? this.sanitizeSeries(d.ema50) : []); } catch (e) { /* ignore */ }
+        try { this.series.sma200.setData(this.show.sma200 ? this.sanitizeSeries(d.sma200) : []); } catch (e) { /* ignore */ }
+        try { this.series.vwap.setData(this.show.vwap ? this.sanitizeSeries(d.vwap) : []); } catch (e) { /* ignore */ }
+        try { this.series.rsi.setData(this.sanitizeSeries(d.rsi_series)); } catch (e) { /* ignore */ }
 
         // trendlines: one 2-point line series each
-        this.trendSeries.forEach((s) => this.chart.removeSeries(s));
+        this.trendSeries.forEach((s) => { try { this.chart.removeSeries(s); } catch (e) { /* ignore */ } });
         this.trendSeries = [];
         if (this.show.trend) {
             for (const t of d.trendlines || []) {
-                if (t.from.time >= t.to.time) continue;
-                const s = this.chart.addSeries(LineSeries, { color: t.type === 'support' ? '#2563eb' : '#dc2626', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-                s.setData([t.from, t.to]);
-                this.trendSeries.push(s);
+                try {
+                    if (!t?.from || !t?.to || t.from.time >= t.to.time) continue;
+                    const s = this.chart.addSeries(LineSeries, { color: t.type === 'support' ? '#2563eb' : '#dc2626', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+                    s.setData([t.from, t.to]);
+                    this.trendSeries.push(s);
+                } catch (e) { /* ignore */ }
             }
         }
-        this.drawLevels();
-        this.renderUserDrawings();
-        this.drawFlow(d);
-        if (fit) this.chart.timeScale().fitContent();
+        try { this.drawLevels(); } catch (e) { /* ignore */ }
+        try { this.renderUserDrawings(); } catch (e) { /* ignore */ }
+        try { this.drawFlow(d); } catch (e) { /* ignore */ }
+        if (fit) {
+            this.chart.timeScale().fitContent();
+            requestAnimationFrame(() => {
+                try {
+                    const el = this.$refs.chart;
+                    if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+                        this.chart.resize(el.clientWidth, el.clientHeight);
+                    }
+                    this.chart.timeScale().fitContent();
+                } catch (e) { /* ignore */ }
+            });
+        }
     },
 
-    // Who is dominating: heat behind candles, delta bars, and markers on candles with power trades
+    // Who is dominating: heat behind candles and delta bars (arrow signal markers removed)
     drawFlow(d) {
         const f = this.show.flow ? d.flow : null;
         this.flowLive = f?.live || null;
         this.flowInfo = f ? { samples: f.samples, lots: f.threshold_lots, power: (f.power || []).length } : null;
-        this.heat.setData(f?.bars || []);
-        this.series.delta.setData((f?.bars || []).map((b) => ({
+        const bars = this.sanitizeSeries(f?.bars || []);
+        this.heat?.setData(bars);
+        this.series.delta?.setData(bars.map((b) => ({
             time: b.time, value: b.delta,
             color: b.delta >= 0 ? (b.src === 'est' ? 'rgba(37,99,235,0.45)' : '#2563eb') : (b.src === 'est' ? 'rgba(220,38,38,0.45)' : '#dc2626'),
         })));
-        // one marker per candle per side; size grows with the size of the power trades
-        const agg = {};
-        for (const p of f?.power || []) {
-            if (!p.side) continue;
-            const k = p.time + ':' + p.side;
-            agg[k] ??= { time: p.time, side: p.side, lots: 0, n: 0 };
-            agg[k].lots += p.lots; agg[k].n++;
-        }
-        const minLots = f?.threshold_lots || 1;
-        const marks = Object.values(agg).sort((a, b) => a.time - b.time).map((m) => ({
-            time: m.time,
-            position: m.side > 0 ? 'belowBar' : 'aboveBar',
-            shape: m.side > 0 ? 'arrowUp' : 'arrowDown',
-            color: m.side > 0 ? '#2563eb' : '#dc2626',
-            size: Math.min(3, 1 + m.lots / minLots / 3),
-            text: m.lots >= minLots * 2 ? (m.side > 0 ? 'B ' : 'S ') + m.lots : '',
-        }));
-        this.markers.setMarkers(marks);
     },
 
     drawLevels() {
